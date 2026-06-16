@@ -1,38 +1,34 @@
-cmake_minimum_required(VERSION 3.16)
-project(DiskLens VERSION 1.0.0 LANGUAGES CXX)
+cmake_minimum_required(VERSION 3.20)
+
+project(DiskLens VERSION 1.0.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Enable automatic compilation of Qt files
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
-# Find Qt6 or Qt5
 find_package(QT NAMES Qt6 Qt5 REQUIRED COMPONENTS Core Widgets Gui Concurrent)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Core Widgets Gui Concurrent)
 
-message(STATUS "Found Qt: Version ${Qt${QT_VERSION_MAJOR}_VERSION} (Major: ${QT_VERSION_MAJOR})")
+if (QT_VERSION_MAJOR EQUAL 6)
+    message(STATUS "Found Qt ${Qt6_VERSION}")
+else()
+    message(STATUS "Found Qt ${Qt5_VERSION}")
+endif()
 
-# Header directories
-include_directories(src)
-
-# Define source files
 set(SOURCES
-    # Entry point
     src/main.cpp
 
-    # App layer
     src/app/SettingsManager.h
     src/app/SettingsManager.cpp
 
-    # Core models
     src/core/models/VolumeInfo.h
     src/core/models/FileSystemNode.h
     src/core/models/FileSystemNode.cpp
 
-    # Core services
     src/core/services/VolumeService.h
     src/core/services/VolumeService.cpp
     src/core/services/ScanService.h
@@ -54,15 +50,12 @@ set(SOURCES
     src/core/services/TemplateService.h
     src/core/services/TemplateService.cpp
 
-    # Platform services
     src/platform/ShellIntegrationService.h
     src/platform/ShellIntegrationService.cpp
 
-    # UI — Main Window
     src/ui/MainWindow.h
     src/ui/MainWindow.cpp
 
-    # UI — Custom Widgets
     src/ui/widgets/RadialGauge.h
     src/ui/widgets/RadialGauge.cpp
     src/ui/widgets/TreemapWidget.h
@@ -70,7 +63,6 @@ set(SOURCES
     src/ui/widgets/DonutChartWidget.h
     src/ui/widgets/DonutChartWidget.cpp
 
-    # UI — Views
     src/ui/views/DashboardView.h
     src/ui/views/DashboardView.cpp
     src/ui/views/TreemapView.h
@@ -90,27 +82,15 @@ set(SOURCES
     src/ui/views/TemplatesView.h
     src/ui/views/TemplatesView.cpp
 
-    # UI — Dialogs
     src/ui/dialogs/ExportDialog.h
     src/ui/dialogs/ExportDialog.cpp
 
-    # Resources
     resources.qrc
 )
 
-add_executable(DiskLens
-    ${SOURCES}
-    ${UI_SOURCES}
-    ${CORE_SOURCES}
-    ${SERVICE_SOURCES}
-    ${VIEW_SOURCES}
-    ${DIALOG_SOURCES}
-)
+add_executable(DiskLens ${SOURCES})
 
-# if (MINGW)
-#     target_link_options(DiskLens PRIVATE "-mwindows")
-#     set_target_properties(DiskLens PROPERTIES QT_NO_ENTRYPOINT TRUE)
-# endif()
+target_include_directories(DiskLens PRIVATE src)
 
 target_link_libraries(DiskLens PRIVATE
     Qt${QT_VERSION_MAJOR}::Core
@@ -120,9 +100,18 @@ target_link_libraries(DiskLens PRIVATE
 )
 
 if (WIN32)
-    # Link additional libraries for shell integration, Recycle Bin, drive classification
     target_link_libraries(DiskLens PRIVATE Shell32 Ole32)
 endif()
 
-# Install target
+if (MINGW)
+    target_link_options(DiskLens PRIVATE "-mwindows")
+    set_target_properties(DiskLens PROPERTIES QT_NO_ENTRYPOINT TRUE)
+endif()
+
+if (MSVC)
+    target_compile_options(DiskLens PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(DiskLens PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
 install(TARGETS DiskLens DESTINATION bin)
