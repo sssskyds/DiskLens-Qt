@@ -5,6 +5,7 @@ on:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
+  workflow_dispatch:
 
 jobs:
   build-windows:
@@ -29,27 +30,80 @@ jobs:
           arch: x64
 
       - name: Configure CMake
+        shell: pwsh
         run: |
           cmake -B build -S . `
             -DCMAKE_BUILD_TYPE=Release `
             -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
 
       - name: Build
+        shell: pwsh
         run: cmake --build build --config Release --parallel
 
-      - name: Deploy Qt dependencies
+      - name: Deploy Qt runtime files
+        shell: pwsh
         run: |
-          mkdir deploy
-          copy build\Release\DiskLens.exe deploy\DiskLens.exe
-          $qtBin = "$env:QT_ROOT_DIR\bin"
-          & "$qtBin\windeployqt.exe" `
+          New-Item -ItemType Directory -Force -Path deploy | Out-Null
+          Copy-Item build\Release\DiskLens.exe deploy\DiskLens.exe -Force
+
+          $qtBin = Join-Path $env:QT_ROOT_DIR "bin"
+          & (Join-Path $qtBin "windeployqt.exe") `
             --release `
             --no-translations `
             --no-system-d3d-compiler `
             deploy\DiskLens.exe
 
-      - name: Upload artifact
+      # Creates one distributable EXE by wrapping the deployed Qt folder in a 7-Zip SFX.
+      # Note: this is a self-extracting single EXE, not true static linking.
+      - name: Pack everything into one EXE
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          $sevenZip = "C:\Program Files\7-Zip\7z.exe"
+          if (!(Test-Path $sevenZip)) {
+            $sevenZip = "7z.exe"
+          }
+
+          $sfxModule = "C:\Program Files\7-Zip\7z.sfx"
+          if (!(Test-Path $sfxModule)) {
+            $possible = Get-ChildItem "C:\Program Files\7-Zip" -Filter "*.sfx" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($possible) { $sfxModule = $possible.FullName }
+          }
+
+          if (!(Test-Path $sfxModule)) {
+            throw "7-Zip SFX module was not found. Cannot create single-file EXE."
+          }
+
+          Push-Location deploy
+          & $sevenZip a -t7z -mx=9 ..\DiskLens-packed.7z * | Write-Host
+          Pop-Location
+
+          @'
+          ;!@Install@!UTF-8!
+          Title="DiskLens"
+          BeginPrompt=""
+          RunProgram="DiskLens.exe"
+          GUIMode="2"
+          ;!@InstallEnd@!
+          '@ | Set-Content -Path sfx-config.txt -Encoding UTF8
+
+          cmd /c copy /b "$sfxModule" + sfx-config.txt + DiskLens-packed.7z DiskLens-SingleFile.exe
+
+          if (!(Test-Path DiskLens-SingleFile.exe)) {
+            throw "Single-file EXE was not created."
+          }
+
+          Get-Item DiskLens-SingleFile.exe | Format-List Name,Length,FullName
+
+      - name: Upload single-file EXE artifact
         uses: actions/upload-artifact@v4
         with:
-          name: DiskLens-Windows
+          name: DiskLens-SingleFile-Windows
+          path: DiskLens-SingleFile.exe
+
+      - name: Upload portable folder artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DiskLens-Portable-Windows
           path: deploy/
