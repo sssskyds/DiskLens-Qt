@@ -1,308 +1,222 @@
-#include "DuplicatesView.h"
+// DiskLens-Qt v2 — DuplicatesView implementation (v2.2).
+#include "ui/views/DuplicatesView.h"
+
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
-#include <QMessageBox>
-#include <QDebug>
+#include <QItemSelectionModel>
+#include <QStandardItem>
 #include <QFileInfo>
+#include <QLocale>
 
-DuplicatesView::DuplicatesView(QWidget* parent)
-    : QWidget(parent)
-{
+DuplicatesView::DuplicatesView(QWidget* parent) : QWidget(parent) {
     setupUI();
-}
-
-void DuplicatesView::setupUI() {
-    auto mainLayout = new QVBoxLayout(this);
-    mainLayout->setContentsMargins(20, 20, 20, 20);
-    mainLayout->setSpacing(15);
-
-    // Header Title and Scan Controls
-    auto headerLayout = new QHBoxLayout();
-    auto titleLabel = new QLabel("Duplicate File Finder", this);
-    titleLabel->setStyleSheet("font-size: 24px; font-weight: bold; color: #ffffff;");
-    headerLayout->addWidget(titleLabel);
-
-    m_scanBtn = new QPushButton("Scan for Duplicates", this);
-    m_scanBtn->setProperty("class", "primary-btn");
-    m_scanBtn->setEnabled(false);
-    connect(m_scanBtn, &QPushButton::clicked, this, &DuplicatesView::onSearchStart);
-    headerLayout->addWidget(m_scanBtn, 0, Qt::AlignRight);
-
-    mainLayout->addLayout(headerLayout);
-
-    // Progress Bar Indicator (hidden by default)
-    m_progressContainer = new QFrame(this);
-    m_progressContainer->setStyleSheet("background-color: rgba(124, 58, 237, 0.08); border: 1px solid rgba(124, 58, 237, 0.15); border-radius: 6px;");
-    m_progressContainer->hide();
-    
-    auto progressLayout = new QVBoxLayout(m_progressContainer);
-    progressLayout->setContentsMargins(12, 12, 12, 12);
-    
-    m_progressLabel = new QLabel("Initializing duplicate checking pipeline...", this);
-    m_progressLabel->setStyleSheet("color: #e2e8f0; font-weight: bold;");
-    progressLayout->addWidget(m_progressLabel);
-    
-    m_progressBar = new QProgressBar(this);
-    progressLayout->addWidget(m_progressBar);
-    
-    mainLayout->addWidget(m_progressContainer);
-
-    // Tree Widget representing groups
-    m_treeWidget = new QTreeWidget(this);
-    m_treeWidget->setColumnCount(3);
-    m_treeWidget->setHeaderLabels({"File Path / Checksum Group", "Size", "Duplicate Status"});
-    m_treeWidget->header()->setSectionResizeMode(0, QHeaderView::Stretch);
-    m_treeWidget->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    m_treeWidget->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    m_treeWidget->setStyleSheet("QTreeWidget::item { padding: 4px; }");
-    
-    connect(m_treeWidget, &QTreeWidget::itemChanged, this, &DuplicatesView::onTreeItemChanged);
-    mainLayout->addWidget(m_treeWidget, 1);
-
-    // Wasted Space Stats and Cleanup Actions Card
-    auto controlCard = new QFrame(this);
-    controlCard->setProperty("class", "card");
-    controlCard->setStyleSheet("QFrame { background-color: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; }");
-
-    auto cardLayout = new QHBoxLayout(controlCard);
-    cardLayout->setContentsMargins(16, 12, 16, 12);
-
-    auto statsLayout = new QVBoxLayout();
-    auto titleStats = new QLabel("TOTAL RECLAIMABLE SPACE", this);
-    titleStats->setProperty("class", "muted-text");
-    m_wastedSpaceLabel = new QLabel("0 B (0 groups)", this);
-    m_wastedSpaceLabel->setStyleSheet("font-size: 16px; font-weight: bold; color: #f85149;"); // Wasted Red
-    statsLayout->addWidget(titleStats);
-    statsLayout->addWidget(m_wastedSpaceLabel);
-
-    cardLayout->addLayout(statsLayout, 1);
-
-    m_selectAllBtn = new QPushButton("Select All Duplicates", this);
-    m_selectAllBtn->setProperty("class", "secondary-btn");
-    m_selectAllBtn->setEnabled(false);
-    connect(m_selectAllBtn, &QPushButton::clicked, this, &DuplicatesView::onSelectAllDuplicates);
-
-    m_deleteBtn = new QPushButton("Reclaim Checked Space", this);
-    m_deleteBtn->setProperty("class", "danger-btn");
-    m_deleteBtn->setEnabled(false);
-    connect(m_deleteBtn, &QPushButton::clicked, this, &DuplicatesView::onDeleteSelected);
-
-    cardLayout->addWidget(m_selectAllBtn);
-    cardLayout->addWidget(m_deleteBtn);
-
-    mainLayout->addWidget(controlCard);
-
-    // Service connections
-    connect(&m_duplicateService, &DuplicateService::progressReported, this, &DuplicatesView::onSearchProgress);
-    connect(&m_duplicateService, &DuplicateService::searchCompleted, this, &DuplicatesView::onSearchCompleted);
+    connect(&m_duplicateService, &DuplicateService::searchCompleted,
+            this, &DuplicatesView::onSearchFinished);
+    connect(&m_duplicateService, &DuplicateService::progressReported,
+            this, &DuplicatesView::onProgress);
 }
 
 void DuplicatesView::setScanResult(std::shared_ptr<FileSystemNode> root) {
+    if (m_duplicateService.isSearching()) {
+        m_duplicateService.cancelSearch();
+    }
     m_rootNode = root;
-    m_scanBtn->setEnabled(root != nullptr);
-    clear();
+    m_model->removeRows(0, m_model->rowCount());
+    m_statusLabel->setText(root ? QString("Scan root: %1 — click Find Duplicates.")
+                                        .arg(root->getPath())
+                                : QString("No scan loaded. Scan a drive first."));
+    m_findBtn->setEnabled(root != nullptr);
+    m_cancelBtn->setEnabled(false);
+    m_progressBar->setVisible(false);
+    onSelectionChanged();
 }
 
-void DuplicatesView::clear() {
-    m_duplicateGroups.clear();
-    m_treeWidget->clear();
-    m_wastedSpaceLabel->setText("0 B (0 groups)");
-    m_selectAllBtn->setEnabled(false);
+void DuplicatesView::setupUI() {
+    auto* main = new QVBoxLayout(this);
+    main->setContentsMargins(16, 16, 16, 16);
+
+    auto* title = new QLabel("Duplicate Finder");
+    title->setStyleSheet("font-size: 20px; font-weight: bold;");
+    main->addWidget(title);
+
+    auto* desc = new QLabel("Files with identical content (full-file SHA-256 — "
+                             "same name or same size alone never counts as a duplicate). "
+                             "Keep one copy of each group; deleting a copy frees the space "
+                             "shown as wasted. Hardlinks are never listed as duplicates.");
+    desc->setWordWrap(true);
+    main->addWidget(desc);
+
+    auto* bar = new QHBoxLayout();
+    auto* backBtn = new QPushButton("Back to Tools", this);
+    connect(backBtn, &QPushButton::clicked, this, &DuplicatesView::backRequested);
+    bar->addWidget(backBtn);
+    m_findBtn = new QPushButton("Find Duplicates", this);
+    m_findBtn->setEnabled(false);
+    connect(m_findBtn, &QPushButton::clicked, this, &DuplicatesView::showResults);
+    bar->addWidget(m_findBtn);
+    m_cancelBtn = new QPushButton("Cancel", this);
+    m_cancelBtn->setEnabled(false);
+    connect(m_cancelBtn, &QPushButton::clicked, this, &DuplicatesView::onCancelClicked);
+    bar->addWidget(m_cancelBtn);
+    bar->addStretch();
+    m_openBtn = new QPushButton("Open", this);
+    m_openBtn->setEnabled(false);
+    connect(m_openBtn, &QPushButton::clicked, this, &DuplicatesView::onOpenClicked);
+    bar->addWidget(m_openBtn);
+    m_deleteBtn = new QPushButton("Delete", this);
     m_deleteBtn->setEnabled(false);
-    m_progressContainer->hide();
+    connect(m_deleteBtn, &QPushButton::clicked, this, &DuplicatesView::onDeleteClicked);
+    bar->addWidget(m_deleteBtn);
+    main->addLayout(bar);
+
+    m_progressBar = new QProgressBar(this);
+    m_progressBar->setRange(0, 0);
+    m_progressBar->setVisible(false);
+    main->addWidget(m_progressBar);
+
+    m_statusLabel = new QLabel("No scan loaded. Scan a drive first.", this);
+    m_statusLabel->setWordWrap(true);
+    main->addWidget(m_statusLabel);
+
+    m_model = new QStandardItemModel(this);
+    m_model->setHorizontalHeaderLabels({"Group", "Name", "Size", "Path", "Modified"});
+    m_model->setSortRole(Qt::UserRole);
+    m_tableView = new QTableView(this);
+    m_tableView->setModel(m_model);
+    m_tableView->setSortingEnabled(true);
+    m_tableView->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_tableView->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_tableView->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_tableView->horizontalHeader()->setStretchLastSection(true);
+    m_tableView->setColumnWidth(0, 60);
+    m_tableView->setColumnWidth(1, 200);
+    m_tableView->setColumnWidth(2, 100);
+    m_tableView->setColumnWidth(3, 320);
+    connect(m_tableView->selectionModel(), &QItemSelectionModel::selectionChanged,
+            this, &DuplicatesView::onSelectionChanged);
+    connect(m_tableView, &QTableView::doubleClicked,
+            this, &DuplicatesView::onRowDoubleClicked);
+    main->addWidget(m_tableView, 1);
 }
 
-void DuplicatesView::onSearchStart() {
-    if (!m_rootNode) return;
-
-    m_scanBtn->setEnabled(false);
-    m_progressContainer->show();
-    m_progressBar->setRange(0, 100);
-    m_progressBar->setValue(0);
-    m_progressLabel->setText("Crawl indexing files...");
-
+void DuplicatesView::showResults() {
+    if (!m_rootNode) {
+        m_statusLabel->setText("No scan loaded. Scan a drive first.");
+        return;
+    }
+    if (m_duplicateService.isSearching()) {
+        return;
+    }
+    m_model->removeRows(0, m_model->rowCount());
+    m_findBtn->setEnabled(false);
+    m_cancelBtn->setEnabled(true);
+    m_progressBar->setVisible(true);
+    m_statusLabel->setText("Hashing files — this reads every file, so it takes a while on a large drive...");
     m_duplicateService.startSearch(m_rootNode);
 }
 
-void DuplicatesView::onSearchProgress(const QString& currentFile, int processedCount, int totalCount) {
-    m_progressBar->setMaximum(totalCount);
-    m_progressBar->setValue(processedCount);
-
-    // Shorten path for display
-    QFileInfo info(currentFile);
-    m_progressLabel->setText(QString("[%1/%2] Hashing: %3").arg(processedCount).arg(totalCount).arg(info.fileName()));
+void DuplicatesView::onProgress(const QString& currentFile, int processed, int total) {
+    Q_UNUSED(currentFile);
+    if (total > 0) {
+        m_progressBar->setRange(0, total);
+        m_progressBar->setValue(processed);
+        m_statusLabel->setText(QString("Hashing files... %1 of %2").arg(processed).arg(total));
+    }
 }
 
-void DuplicatesView::onSearchCompleted(bool success) {
-    m_progressContainer->hide();
-    m_scanBtn->setEnabled(true);
-
+void DuplicatesView::onSearchFinished(bool success) {
+    m_cancelBtn->setEnabled(false);
+    m_progressBar->setVisible(false);
+    m_findBtn->setEnabled(m_rootNode != nullptr);
     if (!success) {
-        QMessageBox::warning(this, "Cancelled", "Duplicates search cancelled or failed.");
+        m_statusLabel->setText("Duplicate search did not complete (cancelled or interrupted).");
+        onSelectionChanged();
         return;
     }
-
-    m_duplicateGroups = m_duplicateService.getDuplicates();
-    populateTree();
-}
-
-void DuplicatesView::populateTree() {
-    // Disable signals temporarily to avoid change loops during insert
-    m_treeWidget->blockSignals(true);
-    m_treeWidget->clear();
-
-    qint64 wasted = m_duplicateService.getWastedSpace();
-    m_wastedSpaceLabel->setText(QString("%1 (%2 duplicate sets)").arg(formatBytes(wasted)).arg(m_duplicateGroups.size()));
-
-    for (const auto& group : m_duplicateGroups) {
-        // Parent Group Item
-        auto parentItem = new QTreeWidgetItem(m_treeWidget);
-        parentItem->setText(0, QString("Group MD5 Hash [%1]").arg(group.checksum.left(12)));
-        parentItem->setText(1, formatBytes(group.fileSize));
-        parentItem->setText(2, QString("%1 copies").arg(group.filePaths.size()));
-        
-        parentItem->setFont(0, QFont("Segoe UI", 10, QFont::Bold));
-        parentItem->setForeground(0, QColor("#e2e8f0"));
-
-        bool isFirst = true;
-        for (const QString& path : group.filePaths) {
-            auto childItem = new QTreeWidgetItem(parentItem);
-            childItem->setText(0, path);
-            childItem->setText(1, formatBytes(group.fileSize));
-            
-            childItem->setData(0, Qt::UserRole, path); // Keep path in user data
-
-            if (isFirst) {
-                // Keep the first item as the ORIGINAL
-                childItem->setText(2, "ORIGINAL");
-                childItem->setForeground(2, QColor("#00d4ff")); // Cyan original
-                childItem->setFont(2, QFont("Segoe UI", 9, QFont::Bold));
-                childItem->setFlags(childItem->flags() & ~Qt::ItemIsUserCheckable); // Can't select original
-                isFirst = false;
-            } else {
-                // Duplicate copies are checkable
-                childItem->setText(2, "DUPLICATE COPY");
-                childItem->setForeground(2, QColor("#ef4444")); // Red duplicate
-                childItem->setCheckState(0, Qt::Unchecked);
-                childItem->setFlags(childItem->flags() | Qt::ItemIsUserCheckable);
-            }
-        }
-        
-        parentItem->setExpanded(true); // Auto expand
-    }
-
-    m_treeWidget->blockSignals(false);
-
-    m_selectAllBtn->setEnabled(!m_duplicateGroups.isEmpty());
-    m_deleteBtn->setEnabled(false); // Enable only when checkboxes are checked
-}
-
-void DuplicatesView::onSelectAllDuplicates() {
-    m_treeWidget->blockSignals(true);
-
-    for (int i = 0; i < m_treeWidget->topLevelItemCount(); ++i) {
-        QTreeWidgetItem* parent = m_treeWidget->topLevelItem(i);
-        for (int c = 0; c < parent->childCount(); ++c) {
-            QTreeWidgetItem* child = parent->child(c);
-            if (child->text(2) == "DUPLICATE COPY") {
-                child->setCheckState(0, Qt::Checked);
-            }
+    const auto groups = m_duplicateService.getDuplicates();
+    const qint64 wasted = m_duplicateService.getWastedSpace();
+    int groupNo = 0;
+    qint64 fileCount = 0;
+    for (const auto& group : groups) {
+        ++groupNo;
+        for (const auto& path : group.filePaths) {
+            ++fileCount;
+            const QFileInfo info(path);
+            auto* groupItem = new QStandardItem(QString::number(groupNo));
+            groupItem->setData(groupNo, Qt::UserRole);
+            groupItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            auto* nameItem = new QStandardItem(info.fileName());
+            nameItem->setData(path, Qt::UserRole);
+            auto* sizeItem = new QStandardItem(formatBytes(group.fileSize));
+            sizeItem->setData(group.fileSize, Qt::UserRole);
+            sizeItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            auto* pathItem = new QStandardItem(path);
+            pathItem->setData(path, Qt::UserRole);
+            auto* modItem = new QStandardItem(
+                info.lastModified().isValid()
+                    ? QLocale().toString(info.lastModified(), QLocale::ShortFormat)
+                    : QStringLiteral("Unknown"));
+            modItem->setData(info.lastModified(), Qt::UserRole);
+            m_model->appendRow({groupItem, nameItem, sizeItem, pathItem, modItem});
         }
     }
-
-    m_treeWidget->blockSignals(false);
-    m_deleteBtn->setEnabled(true);
+    m_tableView->sortByColumn(0, Qt::AscendingOrder);
+    m_statusLabel->setText(groups.isEmpty()
+        ? QString("No duplicates found under %1.").arg(m_rootNode->getPath())
+        : QString("%1 duplicate groups, %2 files, %3 reclaimable if all but one copy per group is removed. "
+                  "Keep one copy of each group.")
+              .arg(groups.size()).arg(fileCount).arg(formatBytes(wasted)));
+    onSelectionChanged();
 }
 
-void DuplicatesView::onTreeItemChanged(QTreeWidgetItem* item, int column) {
-    Q_UNUSED(item);
-    Q_UNUSED(column);
-
-    // Check if any duplicate checkbox is ticked
-    bool anyChecked = false;
-    for (int i = 0; i < m_treeWidget->topLevelItemCount(); ++i) {
-        QTreeWidgetItem* parent = m_treeWidget->topLevelItem(i);
-        for (int c = 0; c < parent->childCount(); ++c) {
-            QTreeWidgetItem* child = parent->child(c);
-            if (child->checkState(0) == Qt::Checked) {
-                anyChecked = true;
-                break;
-            }
-        }
-        if (anyChecked) break;
-    }
-
-    m_deleteBtn->setEnabled(anyChecked);
+void DuplicatesView::onCancelClicked() {
+    m_duplicateService.cancelSearch();
 }
 
-void DuplicatesView::onDeleteSelected() {
-    QVector<QString> filesToDelete;
-    qint64 totalSpaceSaved = 0;
-
-    // Gather selected duplicates paths
-    for (int i = 0; i < m_treeWidget->topLevelItemCount(); ++i) {
-        QTreeWidgetItem* parent = m_treeWidget->topLevelItem(i);
-        qint64 size = 0;
-        
-        // Find group item size
-        QString sizeStr = parent->text(1);
-        // Better is to find corresponding duplicate struct or parse back,
-        // but we saved file size or we can parse it.
-        // Even simpler: match parent item in our struct array using checksum or child paths!
-        // But wait! We saved the original file path and we can just read the child item size!
-        for (int c = 0; c < parent->childCount(); ++c) {
-            QTreeWidgetItem* child = parent->child(c);
-            if (child->checkState(0) == Qt::Checked) {
-                filesToDelete.push_back(child->data(0, Qt::UserRole).toString());
-                // Group size is the same, so parse from struct or item text
-                // Let's matching the path back to duplicate struct to get the exact size
-                for (const auto& gp : m_duplicateGroups) {
-                    if (gp.filePaths.contains(child->data(0, Qt::UserRole).toString())) {
-                        totalSpaceSaved += gp.fileSize;
-                        break;
-                    }
-                }
-            }
-        }
+QString DuplicatesView::selectedPath() const {
+    const auto indexes = m_tableView->selectionModel()->selectedRows();
+    if (indexes.isEmpty()) {
+        return QString();
     }
+    // Column 1 (Name) carries the path on UserRole.
+    return m_model->data(m_model->index(indexes.first().row(), 1), Qt::UserRole).toString();
+}
 
-    if (filesToDelete.isEmpty()) return;
+void DuplicatesView::onSelectionChanged() {
+    const bool hasSelection = !selectedPath().isEmpty();
+    m_openBtn->setEnabled(hasSelection);
+    m_deleteBtn->setEnabled(hasSelection);
+}
 
-    auto reply = QMessageBox::warning(this, "Clean up duplicates?",
-                                       QString("Are you sure you want to move %1 duplicate copies to the Recycle Bin?\n\nThis will reclaim approximately %2.")
-                                           .arg(filesToDelete.size())
-                                           .arg(formatBytes(totalSpaceSaved)),
-                                       QMessageBox::Yes | QMessageBox::No);
+void DuplicatesView::onOpenClicked() {
+    const QString path = selectedPath();
+    if (!path.isEmpty()) {
+        emit openFileRequested(path);
+    }
+}
 
-    if (reply == QMessageBox::Yes) {
-        int successCount = 0;
-        
-        for (const QString& path : filesToDelete) {
-            bool ok = m_fileOpService.moveToTrash(path);
-            if (ok) {
-                successCount++;
-            }
+void DuplicatesView::onDeleteClicked() {
+    const QString path = selectedPath();
+    if (!path.isEmpty()) {
+        emit deleteFileRequested(path);
+    }
+}
+
+void DuplicatesView::onRowDoubleClicked(const QModelIndex& index) {
+    if (index.isValid()) {
+        const QString path = m_model->data(m_model->index(index.row(), 1), Qt::UserRole).toString();
+        if (!path.isEmpty()) {
+            emit openFileRequested(path);
         }
-
-        QMessageBox::information(this, "Cleanup Finished", 
-                                 QString("Successfully cleaned up %1 of %2 selected duplicate files.\n\nReclaimed: %3!")
-                                     .arg(successCount)
-                                     .arg(filesToDelete.size())
-                                     .arg(formatBytes(totalSpaceSaved)));
-
-        // Automatically run search again to refresh the duplicate groups
-        onSearchStart();
     }
 }
 
 QString DuplicatesView::formatBytes(qint64 bytes) {
-    double size = bytes;
-    QStringList units = {"B", "KB", "MB", "GB", "TB"};
-    int u = 0;
-    while (size >= 1024.0 && u < units.size() - 1) {
-        size /= 1024.0;
-        u++;
-    }
-    return QString::number(size, 'f', u > 0 ? 1 : 0) + " " + units[u];
+    if (bytes < 0) bytes = 0;
+    if (bytes >= (qint64)1099511627776LL) return QString::number(bytes / 1099511627776.0, 'f', 2) + " TB";
+    if (bytes >= 1073741824LL) return QString::number(bytes / 1073741824.0, 'f', 2) + " GB";
+    if (bytes >= 1048576LL)    return QString::number(bytes / 1048576.0, 'f', 2) + " MB";
+    if (bytes >= 1024LL)       return QString::number(bytes / 1024.0, 'f', 1) + " KB";
+    return QString::number(bytes) + " B";
 }

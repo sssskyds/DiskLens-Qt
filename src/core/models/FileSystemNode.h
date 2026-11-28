@@ -24,6 +24,15 @@ public:
 
     qint64 getSize() const { return m_size; }
     void setSize(qint64 size) { m_size = (size < 0) ? 0 : size; }
+    // True when this directory was NOT fully descended into during the
+    // scan (depth limit reached), so getSize() is a LOWER BOUND, not the
+    // real size — and 0 for a directory whose contents were never entered
+    // at all. Ancestors of a pruned directory are partial too, since
+    // their totals also miss the pruned subtree. Files are never partial.
+    // Set only by ScanService; the UI shows partial sizes as "≥ X" (or
+    // "not scanned" when the size is still 0) instead of a bare number.
+    bool isPartiallyScanned() const { return m_partiallyScanned; }
+    void setPartiallyScanned(bool partial) { m_partiallyScanned = partial; }
     // Adds size to this node and propagates it up the parent chain.
     // Iterative (no recursion) and saturates at the qint64 maximum
     // instead of overflowing on very large trees.
@@ -56,6 +65,7 @@ private:
     QString m_path;
     bool m_isDir;
     qint64 m_size = 0;
+    bool m_partiallyScanned = false;
     QDateTime m_lastModified;
     QString m_extension;
     QString m_category;

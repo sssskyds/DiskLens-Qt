@@ -95,7 +95,15 @@ private:
     mutable QMutex m_mutex;
     QSettings m_settings;
 
-    static const int DEFAULT_SCAN_DEPTH = 4;
+    // v2.2: was 4 — far too shallow for a real drive. At depth 4 a C:
+    // scan only totalled ~258 GB of ~889 GB used, because every
+    // directory deeper than 4 levels was kept as a size-0 child and
+    // never descended into. 20 covers real Windows trees (system and
+    // user folders rarely exceed ~12 levels) while the 1..50 clamp in
+    // the getters/setters still bounds the worst case. The depth is
+    // now also a visible toolbar control (MainWindow), not a hidden
+    // constant, so the user can raise it to 50 for a full scan.
+    static const int DEFAULT_SCAN_DEPTH = 20;
     static const int DEFAULT_LARGE_FILE_TOP_N = 100;
     static const int DEFAULT_EXPORT_DEPTH = 6;
     static const int DEFAULT_NETWORK_DEPTH = 3;

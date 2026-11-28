@@ -95,9 +95,25 @@ QVariant FileTableModel::data(const QModelIndex& index, int role) const {
     if (role == Qt::DisplayRole) {
         switch (index.column()) {
             case NameColumn: return node->getName();
-            case SizeColumn:
-                return node->isDirectory() ? QStringLiteral("—")
-                                           : formatBytes(node->getSize());
+            case SizeColumn: {
+                // v2.2: folders show their real (descendant) size.
+                // FileSystemNode::addSize() already propagates file sizes
+                // up the parent chain during the scan, so getSize() on a
+                // directory is the sum of everything scanned under it.
+                // A partially-scanned directory is a LOWER BOUND: prefix
+                // it with "≥"; a pruned directory whose contents were
+                // never entered (size still 0) says so instead of "—".
+                if (!node->isDirectory()) {
+                    return formatBytes(node->getSize());
+                }
+                if (node->isPartiallyScanned()) {
+                    if (node->getSize() <= 0) {
+                        return QStringLiteral("not scanned");
+                    }
+                    return QStringLiteral("≥ %1").arg(formatBytes(node->getSize()));
+                }
+                return formatBytes(node->getSize());
+            }
             case TypeColumn:
                 return node->isDirectory()
                     ? QStringLiteral("Folder")
@@ -112,6 +128,13 @@ QVariant FileTableModel::data(const QModelIndex& index, int role) const {
             case PathColumn: return node->getPath();
             default: return QVariant();
         }
+    }
+
+    if (role == Qt::ToolTipRole && index.column() == SizeColumn
+        && node->isDirectory() && node->isPartiallyScanned()) {
+        return QStringLiteral("Only partly scanned (scan depth limit) — "
+                              "this size is a lower bound. Raise the scan "
+                              "depth in the toolbar and rescan for the full size.");
     }
 
     if (role == Qt::TextAlignmentRole && index.column() == SizeColumn) {

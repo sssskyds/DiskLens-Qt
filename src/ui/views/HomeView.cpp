@@ -130,7 +130,13 @@ void HomeView::collectFiles(std::shared_ptr<FileSystemNode> root,
 
 void HomeView::setScanResult(std::shared_ptr<FileSystemNode> root) {
     m_root = root;
+    m_partialSkipped = 0;
     m_treemap->setRootNode(root);
+    refreshStats();
+}
+
+void HomeView::setPartialScanNotice(qint64 skippedCount) {
+    m_partialSkipped = (skippedCount < 0) ? 0 : skippedCount;
     refreshStats();
 }
 
@@ -151,11 +157,20 @@ void HomeView::refreshStats() {
     QVector<std::shared_ptr<FileSystemNode>> folders;
     collectFiles(m_root, files, folders);
 
-    m_summaryLabel->setText(QStringLiteral("%1 — %2 files in %3 folders, %4 total")
-                                .arg(m_root->getPath())
-                                .arg(files.size())
-                                .arg(folders.size())
-                                .arg(formatBytes(m_root->getSize())));
+    QString summary = QStringLiteral("%1 — %2 files in %3 folders, %4 total")
+                            .arg(m_root->getPath())
+                            .arg(files.size())
+                            .arg(folders.size())
+                            .arg(formatBytes(m_root->getSize()));
+    if (m_partialSkipped > 0) {
+        // Never present a partial total as the drive total.
+        summary += QStringLiteral("\nPARTIAL SCAN: %1 entries were not fully "
+                                  "scanned (scan depth limit / skipped entries) — "
+                                  "totals above are lower bounds, not the full drive. "
+                                  "Raise the scan depth and rescan for the complete picture.")
+                       .arg(m_partialSkipped);
+    }
+    m_summaryLabel->setText(summary);
 
     // By-type breakdown (top 5 by size).
     QStringList typeLines;

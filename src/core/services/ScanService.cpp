@@ -148,7 +148,17 @@ void ScanWorker::scanTree() {
                 } else {
                     // Beyond maxDepth the directory is kept as a size-0
                     // child (visible in the tree) but not descended into.
+                    // Mark it AND its ancestors partially scanned: its
+                    // size is unknown (not 0) and every ancestor total
+                    // is a lower bound, not the real size. The UI shows
+                    // this as "not scanned" / "≥ X" instead of a bare
+                    // number, and the scan summary reports it as partial.
                     recordSkipped(fullPath);
+                    childNode->setPartiallyScanned(true);
+                    for (auto ancestor = childNode->getParent(); ancestor;
+                         ancestor = ancestor->getParent()) {
+                        ancestor->setPartiallyScanned(true);
+                    }
                 }
                 continue;
             }

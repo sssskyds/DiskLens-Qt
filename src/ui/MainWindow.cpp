@@ -1,12 +1,17 @@
 #include "ui/MainWindow.h"
 #include "ui/dialogs/DeleteDialog.h"
 #include "ui/dialogs/ExportDialog.h"
+#include "app/SettingsManager.h"
 
 #include <QApplication>
 #include <QInputDialog>
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QDebug>
+#include <QEvent>
+#include <QFileDialog>
+#include <QMouseEvent>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -19,6 +24,7 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QSettings>
+#include <QSpinBox>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QStyle>
@@ -27,8 +33,10 @@
 #include <algorithm>
 
 namespace {
-constexpr int kDefaultScanDepth = 4;
-constexpr int kNetworkScanDepth = 2;
+// v2.2: scan depth is NO LONGER a hardcoded constant here (was 4, 2 for
+// network — too shallow; a C: scan only totalled 258 GB of 889 GB used).
+// It lives in SettingsManager (default 20, clamp 1..50) and is changed
+// from the toolbar spinbox below, which persists it.
 constexpr int kSidebarMinWidth = 200;
 constexpr int kDetailsMinWidth = 220;
 constexpr int kCentreMinWidth = 320;
@@ -266,6 +274,34 @@ void MainWindow::setupUI() {
     toolbar->addWidget(m_treemapBtn);
     toolbar->addSeparator();
 
+    // v2.2: visible scan settings, right next to the Scan button that
+    // uses them. Depth 1..50 (SettingsManager clamps on read and write);
+    // 20 is the new default, 50 is a full-depth scan. Deeper scans see
+    // more of the drive but take longer — progress stays in the status
+    // bar and the scan runs on its worker thread, so the UI does not
+    // freeze. "Hidden" includes hidden/system folders, which hold a
+    // large share of a system drive.
+    toolbar->addWidget(new QLabel("Depth:", this));
+    m_depthSpinBox = new QSpinBox(this);
+    m_depthSpinBox->setRange(1, 50);
+    m_depthSpinBox->setValue(SettingsManager::instance().defaultScanDepth());
+    m_depthSpinBox->setToolTip("Scan depth in folder levels (1-50). "
+                               "Deeper = more complete sizes, slower scan. "
+                               "Applies to the next scan.");
+    connect(m_depthSpinBox, &QSpinBox::valueChanged, this, [](int depth) {
+        SettingsManager::instance().setDefaultScanDepth(depth);
+    });
+    toolbar->addWidget(m_depthSpinBox);
+    m_hiddenCheckBox = new QCheckBox("Hidden", this);
+    m_hiddenCheckBox->setChecked(SettingsManager::instance().scanIncludeHidden());
+    m_hiddenCheckBox->setToolTip("Include hidden and system folders in the scan. "
+                                 "Applies to the next scan.");
+    connect(m_hiddenCheckBox, &QCheckBox::toggled, this, [](bool include) {
+        SettingsManager::instance().setScanIncludeHidden(include);
+    });
+    toolbar->addWidget(m_hiddenCheckBox);
+    toolbar->addSeparator();
+
     auto scanBtn = new QPushButton("Scan", this);
     scanBtn->setProperty("class", "primary-btn");
     connect(scanBtn, &QPushButton::clicked, this, &MainWindow::onScanButtonClicked);
@@ -327,6 +363,50 @@ void MainWindow::setupUI() {
     m_organizerView = new OrganizerView(this);
     m_stackedWidget->addWidget(m_organizerView);
 
+    // Centre pages 6-9 (v2.2): dedicated results pages for the tools
+    // that used to dead-end on the generic ToolsView menu page.
+    // Each view only emits open/delete/back signals; MainWindow owns
+    // the guarded delete and the open action, as with the Browser.
+    m_largeFilesView = new LargeFilesView(this);
+    connect(m_largeFilesView, &LargeFilesView::openFileRequested,
+            this, &MainWindow::onOpenFileRequested);
+    connect(m_largeFilesView, &LargeFilesView::deleteFileRequested,
+            this, &MainWindow::performDelete);
+    connect(m_largeFilesView, &LargeFilesView::backRequested, this, [this] {
+        showTool("tools");
+    });
+    m_stackedWidget->addWidget(m_largeFilesView);
+
+    m_duplicatesView = new DuplicatesView(this);
+    connect(m_duplicatesView, &DuplicatesView::openFileRequested,
+            this, &MainWindow::onOpenFileRequested);
+    connect(m_duplicatesView, &DuplicatesView::deleteFileRequested,
+            this, &MainWindow::performDelete);
+    connect(m_duplicatesView, &DuplicatesView::backRequested, this, [this] {
+        showTool("tools");
+    });
+    m_stackedWidget->addWidget(m_duplicatesView);
+
+    m_advancedSearchView = new AdvancedSearchView(this);
+    connect(m_advancedSearchView, &AdvancedSearchView::openFileRequested,
+            this, &MainWindow::onOpenFileRequested);
+    connect(m_advancedSearchView, &AdvancedSearchView::deleteFileRequested,
+            this, &MainWindow::performDelete);
+    connect(m_advancedSearchView, &AdvancedSearchView::backRequested, this, [this] {
+        showTool("tools");
+    });
+    m_stackedWidget->addWidget(m_advancedSearchView);
+
+    m_oldFilesView = new OldFilesView(this);
+    connect(m_oldFilesView, &OldFilesView::openFileRequested,
+            this, &MainWindow::onOpenFileRequested);
+    connect(m_oldFilesView, &OldFilesView::deleteFileRequested,
+            this, &MainWindow::performDelete);
+    connect(m_oldFilesView, &OldFilesView::backRequested, this, [this] {
+        showTool("tools");
+    });
+    m_stackedWidget->addWidget(m_oldFilesView);
+
     centreLayout->addWidget(m_stackedWidget, 1);
     m_splitter->addWidget(centre);
 
@@ -364,12 +444,44 @@ void MainWindow::setupUI() {
 }
 
 void MainWindow::applyTheme() {
-    QFile file(":/styles/dark_theme.qss");
-    if (file.open(QFile::ReadOnly | QFile::Text)) {
-        qApp->setStyleSheet(QLatin1String(file.readAll()));
-        file.close();
+    // v2.2: the v2.1 build ran light, not dark, because the resource
+    // path was wrong (see resources.qrc: without an alias the resource
+    // is :/styles/styles/dark_theme.qss, not :/styles/dark_theme.qss).
+    // Try the embedded resource first, then a copy beside the exe
+    // (build-windows.bat copies styles/dark_theme.qss there), and say
+    // so VISIBLY if neither works — a qDebug line alone is invisible
+    // to the user, which is how the light build shipped unnoticed.
+    QString styleSheet;
+    QFile resourceFile(":/styles/dark_theme.qss");
+    if (resourceFile.open(QFile::ReadOnly | QFile::Text)) {
+        styleSheet = QLatin1String(resourceFile.readAll());
+        resourceFile.close();
     } else {
-        qDebug() << "Warning: could not open dark_theme.qss from resources.";
+        const QString appDir = QCoreApplication::applicationDirPath();
+        const QStringList fallbacks = {
+            appDir + "/styles/dark_theme.qss",
+            appDir + "/dark_theme.qss",
+            QDir::currentPath() + "/styles/dark_theme.qss",
+        };
+        for (const QString& path : fallbacks) {
+            QFile diskFile(path);
+            if (diskFile.open(QFile::ReadOnly | QFile::Text)) {
+                styleSheet = QLatin1String(diskFile.readAll());
+                diskFile.close();
+                qWarning() << "Dark theme loaded from disk fallback:" << path
+                           << "(not from resources — check resources.qrc)";
+                break;
+            }
+        }
+    }
+    if (!styleSheet.isEmpty()) {
+        qApp->setStyleSheet(styleSheet);
+    } else {
+        qWarning() << "Warning: could not open dark_theme.qss from "
+                      "resources or from disk — running with the default theme.";
+        statusBar()->showMessage(
+            "Warning: dark theme file not found — running with the default light theme.",
+            15000);
     }
 }
 
@@ -393,6 +505,17 @@ void MainWindow::rebuildDrives() {
         }
         auto card = new QFrame(this);
         card->setProperty("class", "card");
+        // v2.2: the whole card is clickable. In v2.1 only the small
+        // "Scan" button did anything — clicking the card, its name, its
+        // bar or its info line did nothing at all. The QSS already has a
+        // QFrame.card:hover state; the pointing-hand cursor + tooltip
+        // make the affordance visible, and eventFilter() (installed on
+        // the card and its non-button children below) routes the click
+        // to onDriveCardClicked(). The Scan button is deliberately NOT
+        // filtered, so it keeps scanning instead of navigating.
+        card->setCursor(Qt::PointingHandCursor);
+        card->setProperty("drivePath", vol.path);
+        card->setToolTip(QString("Open %1 — click to browse it").arg(vol.path));
         auto cardLayout = new QVBoxLayout(card);
         cardLayout->setContentsMargins(10, 8, 10, 8);
         cardLayout->setSpacing(4);
@@ -400,6 +523,7 @@ void MainWindow::rebuildDrives() {
         const QString label = vol.label.isEmpty() ? vol.path : vol.label;
         auto nameLabel = new QLabel(QString("%1 (%2)").arg(label, vol.path), this);
         nameLabel->setWordWrap(true);
+        nameLabel->setCursor(Qt::PointingHandCursor);
         cardLayout->addWidget(nameLabel);
 
         auto bar = new QProgressBar(this);
@@ -418,6 +542,7 @@ void MainWindow::rebuildDrives() {
             bar->setValue(static_cast<int>(fraction * 1000.0));
         }
         bar->setTextVisible(false);
+        bar->setCursor(Qt::PointingHandCursor);
         cardLayout->addWidget(bar);
 
         auto infoLabel = new QLabel(
@@ -425,6 +550,7 @@ void MainWindow::rebuildDrives() {
                                                   formatBytes(vol.freeBytes)), this);
         infoLabel->setProperty("class", "muted-text");
         infoLabel->setWordWrap(true);
+        infoLabel->setCursor(Qt::PointingHandCursor);
         cardLayout->addWidget(infoLabel);
 
         auto scanBtn = new QPushButton("Scan", this);
@@ -435,9 +561,59 @@ void MainWindow::rebuildDrives() {
         });
         cardLayout->addWidget(scanBtn);
 
+        // Clicks land on the child under the mouse, not the frame, so
+        // the filter must be installed on the card and on each
+        // non-button child. The Scan button keeps its own click.
+        card->installEventFilter(this);
+        nameLabel->installEventFilter(this);
+        bar->installEventFilter(this);
+        infoLabel->installEventFilter(this);
+
         m_drivesLayout->addWidget(card);
     }
     m_drivesLayout->addStretch();
+}
+
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    if (event->type() == QEvent::MouseButtonRelease) {
+        auto* mouseEvent = static_cast<QMouseEvent*>(event);
+        if (mouseEvent->button() == Qt::LeftButton) {
+            const QString path = watched->property("drivePath").toString();
+            if (!path.isEmpty()) {
+                onDriveCardClicked(path);
+                return true;
+            }
+            // Children carry no property themselves; fall back to the
+            // parent card (the filter is only ever installed on a drive
+            // card or one of its non-button children).
+            if (auto* widget = qobject_cast<QWidget*>(watched)) {
+                if (auto* parent = widget->parentWidget()) {
+                    const QString parentPath = parent->property("drivePath").toString();
+                    if (!parentPath.isEmpty()) {
+                        onDriveCardClicked(parentPath);
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void MainWindow::onDriveCardClicked(const QString& drivePath) {
+    if (drivePath.isEmpty()) {
+        return;
+    }
+    // If this drive is already scanned, open the Browser at it.
+    // Otherwise a click has to scan it first — browsing needs a scan
+    // tree, and silently doing nothing (the v2.1 behaviour) is the bug.
+    auto result = m_scanService.getScanResult();
+    if (result && QDir::cleanPath(result->getPath()) == QDir::cleanPath(drivePath)) {
+        onNavigateRequested(drivePath);
+        return;
+    }
+    statusBar()->showMessage(QString("Scanning %1 — click the drive again to browse it when the scan finishes.").arg(drivePath), 8000);
+    onDriveScanRequested(drivePath);
 }
 
 void MainWindow::rebuildBreadcrumb(const QString& path) {
@@ -659,8 +835,17 @@ void MainWindow::onDriveScanRequested(const QString& drivePath) {
 void MainWindow::startScan(const QString& path) {
     m_lastScanRoot = path;
     const bool isNetwork = m_shell.isNetworkPath(path);
-    const int depth = isNetwork ? kNetworkScanDepth : kDefaultScanDepth;
-    m_scanStatusLabel->setText(QString("Scanning %1...").arg(path));
+    // v2.2: depth comes from SettingsManager (toolbar spinbox), not a
+    // hardcoded constant. Network drives use the (lower) network depth.
+    const int depth = isNetwork ? SettingsManager::instance().networkScanDepth()
+                                : SettingsManager::instance().defaultScanDepth();
+    if (m_depthSpinBox) {
+        m_depthSpinBox->setEnabled(false);
+    }
+    if (m_hiddenCheckBox) {
+        m_hiddenCheckBox->setEnabled(false);
+    }
+    m_scanStatusLabel->setText(QString("Scanning %1... (depth %2)").arg(path).arg(depth));
     m_scanProgressBar->setVisible(true);
     m_scanProgressBar->setRange(0, 0);
     if (isNetwork) {
@@ -686,6 +871,12 @@ void MainWindow::onScanProgress(const QString& currentPath, qint64 filesScanned,
 
 void MainWindow::onScanCompleted(bool success) {
     m_scanProgressBar->setVisible(false);
+    if (m_depthSpinBox) {
+        m_depthSpinBox->setEnabled(true);
+    }
+    if (m_hiddenCheckBox) {
+        m_hiddenCheckBox->setEnabled(true);
+    }
     if (!success) {
         m_scanStatusLabel->setText("Scan interrupted or failed.");
         statusBar()->showMessage("Scan interrupted or failed.", 8000);
@@ -702,18 +893,42 @@ void MainWindow::onScanCompleted(bool success) {
     m_treemapView->setScanResult(result);
     m_toolsView->setScanResult(result);
     m_cleanupView->setScanResult(result);
+    m_largeFilesView->setScanResult(result);
+    m_duplicatesView->setScanResult(result);
+    m_advancedSearchView->setScanResult(result);
+    m_oldFilesView->setScanResult(result);
     m_organizerView->setRootPath(m_lastScanRoot);
     // The scan root itself must never be deletable via the guarded
     // delete/trash paths while it is the active scan root.
     m_fileOps.setProtectedRoot(m_lastScanRoot);
     m_shell.setProtectedRoot(m_lastScanRoot);
 
-    // Non-modal status only; the user's current page is left untouched.
-    m_scanStatusLabel->setText(QString("Scan finished: %1 files, %2 folders, %3.")
-                                   .arg(m_scanService.getFilesCount())
-                                   .arg(m_scanService.getFoldersCount())
-                                   .arg(formatBytes(result->getSize())));
-    statusBar()->showMessage("Scan finished.", 8000);
+    // v2.2: a partial scan must never be presented as a complete total.
+    // Skipped entries = depth-pruned directories, symlinks, hidden
+    // (when excluded) / ignored entries, non-regular files. A
+    // permission-denied directory is NOT counted here — QDirIterator
+    // cannot detect it, so it still looks empty (see ScanService).
+    const qint64 skipped = m_scanService.getSkippedCount();
+    m_homeView->setPartialScanNotice(skipped);
+    QString finished = QString("Scan finished: %1 files, %2 folders, %3.")
+                           .arg(m_scanService.getFilesCount())
+                           .arg(m_scanService.getFoldersCount())
+                           .arg(formatBytes(result->getSize()));
+    if (skipped > 0) {
+        finished += QString(" PARTIAL SCAN: %1 entries not fully scanned "
+                            "(depth limit / skipped) — totals are lower bounds. "
+                            "Raise the scan depth and rescan.")
+                        .arg(skipped);
+    }
+    m_scanStatusLabel->setText(finished);
+    statusBar()->showMessage(skipped > 0 ? "Scan finished (partial — see status bar)."
+                                         : "Scan finished.", 8000);
+
+    // v2.2: land on Home after a scan. The donut, by-type breakdown and
+    // treemap live there — the whole point of the redesign is seeing
+    // where the space goes first, not a bare file list. The user stays
+    // one click from List / Treemap via the toolbar buttons.
+    setCentrePage(0);
 }
 
 void MainWindow::onExportTriggered() {
@@ -728,14 +943,41 @@ void MainWindow::onExportTriggered() {
 }
 
 void MainWindow::showTool(const QString& toolId) {
+    // v2.2: every Tools menu entry now opens a working dedicated page.
+    // Before this, only cleanup (page 4) and organise/templates
+    // (page 5) did; duplicates, large-files, advanced-search,
+    // old-unused and analyse-folder all just landed on the generic
+    // ToolsView menu page (page 3) — which is why only Cleanup Centre
+    // felt like a working tool. Each results view (re-)runs its check
+    // on the current scan root when opened, so the numbers are never
+    // stale from a previous scan; with no scan loaded the view says
+    // "Scan a drive first." instead of showing an empty page.
     if (toolId == "organise" || toolId == "templates") {
         setCentrePage(5); // OrganizerView (template editor)
     } else if (toolId == "cleanup") {
         setCentrePage(4); // CleanupView
+    } else if (toolId == "large-files") {
+        setCentrePage(6); // LargeFilesView
+        m_largeFilesView->showResults();
+    } else if (toolId == "duplicates") {
+        setCentrePage(7); // DuplicatesView
+        m_duplicatesView->showResults();
+    } else if (toolId == "advanced-search") {
+        setCentrePage(8); // AdvancedSearchView (criteria form; user runs it)
+    } else if (toolId == "old-unused") {
+        setCentrePage(9); // OldFilesView
+        m_oldFilesView->showResults();
+    } else if (toolId == "analyse-folder") {
+        // Not a page: pick a folder and scan it with the normal scan
+        // flow (lands on Home with the visualisation when it finishes).
+        const QString dir = QFileDialog::getExistingDirectory(
+            this, "Analyse Folder",
+            m_lastScanRoot.isEmpty() ? QDir::homePath() : m_lastScanRoot);
+        if (!dir.isEmpty()) {
+            onDriveScanRequested(dir);
+        }
     } else {
-        // tools / duplicates / large-files / old-unused / analyse-folder
-        // / advanced-search all land on the Tools menu view.
-        setCentrePage(3); // ToolsView
+        setCentrePage(3); // ToolsView (menu) — "tools" and unknown ids
     }
 }
 

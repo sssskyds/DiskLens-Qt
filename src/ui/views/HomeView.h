@@ -21,6 +21,14 @@ public:
     ~HomeView() override = default;
 
     void setScanResult(std::shared_ptr<FileSystemNode> root);
+    // v2.2: call after setScanResult() when the scan skipped entries
+    // (depth-pruned directories, symlinks, hidden/ignored entries).
+    // 0 clears the notice. The summary line then says the totals are
+    // lower bounds instead of presenting a partial total as the drive
+    // total. Permission-denied directories cannot be detected by the
+    // scanner (see ScanService), so they are NOT counted here — the
+    // notice can only cover what the scanner knows it skipped.
+    void setPartialScanNotice(qint64 skippedCount);
     void clear();
 
 signals:
@@ -42,6 +50,7 @@ private:
 
     FileTypeService m_fileTypeService;
     std::shared_ptr<FileSystemNode> m_root;
+    qint64 m_partialSkipped = 0;
 
     DonutChartWidget* m_donut = nullptr;
     TreemapWidget* m_treemap = nullptr;

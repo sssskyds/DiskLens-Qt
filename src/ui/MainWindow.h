@@ -5,6 +5,10 @@
 #include "ui/views/BrowserView.h"
 #include "ui/views/TreemapView.h"
 #include "ui/views/ToolsView.h"
+#include "ui/views/LargeFilesView.h"
+#include "ui/views/DuplicatesView.h"
+#include "ui/views/AdvancedSearchView.h"
+#include "ui/views/OldFilesView.h"
 #include "ui/views/CleanupView.h"
 #include "ui/views/OrganizerView.h"
 #include "ui/widgets/DetailsPane.h"
@@ -18,6 +22,8 @@
 #include <QSplitter>
 #include <QToolButton>
 #include <QLineEdit>
+#include <QCheckBox>
+#include <QSpinBox>
 #include <QProgressBar>
 #include <QLabel>
 #include <QVBoxLayout>
@@ -44,10 +50,17 @@ signals:
 
 protected:
     void closeEvent(QCloseEvent* event) override;
+    // v2.2: drive cards are QFrames (no clicked signal). The filter
+    // watches card clicks in rebuildDrives() and routes them to
+    // onDriveCardClicked(). Installed on the card AND its labels/bar
+    // (events go to the child under the mouse, not the frame); the
+    // Scan button is NOT filtered — it keeps its own scan action.
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private slots:
     void onScanButtonClicked();
     void onDriveScanRequested(const QString& drivePath);
+    void onDriveCardClicked(const QString& drivePath);
     void onScanProgress(const QString& currentPath, qint64 filesScanned, qint64 bytesScanned);
     void onScanCompleted(bool success);
     void onExportTriggered();
@@ -104,12 +117,22 @@ private:
     BrowserView* m_browserView = nullptr;
     TreemapView* m_treemapView = nullptr;
     ToolsView* m_toolsView = nullptr;
+    LargeFilesView* m_largeFilesView = nullptr;
+    DuplicatesView* m_duplicatesView = nullptr;
+    AdvancedSearchView* m_advancedSearchView = nullptr;
+    OldFilesView* m_oldFilesView = nullptr;
     CleanupView* m_cleanupView = nullptr;
     OrganizerView* m_organizerView = nullptr;
     DetailsPane* m_detailsPane = nullptr;
 
     QProgressBar* m_scanProgressBar = nullptr;
     QLabel* m_scanStatusLabel = nullptr;
+    // v2.2: visible scan settings in the toolbar (depth + hidden
+    // files). Both persist via SettingsManager and are read by
+    // startScan(); the depth spinbox is disabled while a scan runs
+    // so the running scan's depth cannot be changed under it.
+    QSpinBox* m_depthSpinBox = nullptr;
+    QCheckBox* m_hiddenCheckBox = nullptr;
 
     ScanService m_scanService;
     VolumeService m_volumeService;

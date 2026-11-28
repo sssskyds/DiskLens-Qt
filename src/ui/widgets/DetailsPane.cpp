@@ -121,7 +121,16 @@ void DetailsPane::setNode(std::shared_ptr<FileSystemNode> node) {
 
     m_nameLabel->setText(m_node->getName());
     m_pathLabel->setText(m_node->getPath());
-    m_sizeLabel->setText(formatBytes(m_node->getSize()));
+    // v2.2: same partial-size convention as the Browser list — a
+    // partially-scanned folder's size is a lower bound ("≥ X"), and a
+    // pruned folder whose contents were never entered says so.
+    if (m_node->isDirectory() && m_node->isPartiallyScanned()) {
+        m_sizeLabel->setText(m_node->getSize() <= 0
+                                 ? QStringLiteral("not scanned")
+                                 : QStringLiteral("≥ %1").arg(formatBytes(m_node->getSize())));
+    } else {
+        m_sizeLabel->setText(formatBytes(m_node->getSize()));
+    }
     const QDateTime modified = m_node->getLastModified();
     // Qt 6 removed Qt::DefaultLocaleShortDate; the documented replacement
     // is QLocale().toString(date, QLocale::ShortFormat).

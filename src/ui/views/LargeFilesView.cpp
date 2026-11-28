@@ -1,240 +1,166 @@
-#include "LargeFilesView.h"
+// DiskLens-Qt v2 — LargeFilesView implementation (v2.2).
+// Table style follows BrowserView: QTableView, raw numbers on
+// Qt::UserRole for sorting, formatted text on DisplayRole.
+#include "ui/views/LargeFilesView.h"
+
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
-#include <QMenu>
-#include <QMessageBox>
-#include <QDateTime>
-#include <QDebug>
+#include <QItemSelectionModel>
+#include <QStandardItem>
+#include <QLocale>
+#include <algorithm>
 
-LargeFilesView::LargeFilesView(QWidget* parent)
-    : QWidget(parent)
-{
+LargeFilesView::LargeFilesView(QWidget* parent) : QWidget(parent) {
     setupUI();
-}
-
-void LargeFilesView::setupUI() {
-    auto mainLayout = new QVBoxLayout(this);
-    mainLayout->setContentsMargins(20, 20, 20, 20);
-    mainLayout->setSpacing(15);
-
-    // Header Panel
-    auto headerLayout = new QHBoxLayout();
-    auto titleLabel = new QLabel("Large File Finder", this);
-    titleLabel->setStyleSheet("font-size: 24px; font-weight: bold; color: #ffffff;");
-    headerLayout->addWidget(titleLabel);
-
-    auto limitLayout = new QHBoxLayout();
-    auto limitLabel = new QLabel("Display Limit:", this);
-    limitLabel->setStyleSheet("color: #94a3b8;");
-    m_limitCombo = new QComboBox(this);
-    m_limitCombo->addItem("Top 50", 50);
-    m_limitCombo->addItem("Top 100", 100);
-    m_limitCombo->addItem("Top 250", 250);
-    m_limitCombo->addItem("Top 500", 500);
-    m_limitCombo->setCurrentIndex(1); // Top 100 default
-    connect(m_limitCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &LargeFilesView::onLimitChanged);
-
-    limitLayout->addWidget(limitLabel);
-    limitLayout->addWidget(m_limitCombo);
-    headerLayout->addLayout(limitLayout);
-
-    mainLayout->addLayout(headerLayout);
-
-    // Files Table Widget
-    m_tableWidget = new QTableWidget(this);
-    m_tableWidget->setColumnCount(5);
-    m_tableWidget->setHorizontalHeaderLabels({"File Name", "Category", "Size", "Date Modified", "Path"});
-    m_tableWidget->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);
-    m_tableWidget->horizontalHeader()->setStretchLastSection(true);
-    m_tableWidget->setSelectionBehavior(QAbstractItemView::SelectRows);
-    m_tableWidget->setSelectionMode(QAbstractItemView::SingleSelection);
-    m_tableWidget->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    m_tableWidget->setContextMenuPolicy(Qt::CustomContextMenu);
-    
-    // Set custom stylesheet just in case QSS didn't load headers correctly
-    m_tableWidget->setStyleSheet("QTableWidget { gridline-color: rgba(255,255,255,0.03); }");
-
-    connect(m_tableWidget, &QTableWidget::customContextMenuRequested, this, &LargeFilesView::onCustomContextMenu);
-    connect(m_tableWidget, &QTableWidget::itemSelectionChanged, this, &LargeFilesView::onTableSelectionChanged);
-
-    mainLayout->addWidget(m_tableWidget, 1);
-
-    // Selected Stats Action Row
-    auto controlCard = new QFrame(this);
-    controlCard->setProperty("class", "card");
-    controlCard->setStyleSheet("QFrame { background-color: rgba(255,255,255,0.02); border: 1px solid rgba(255,255,255,0.06); border-radius: 8px; }");
-
-    auto cardLayout = new QHBoxLayout(controlCard);
-    cardLayout->setContentsMargins(16, 12, 16, 12);
-
-    m_selectedDetailsLabel = new QLabel("Select a file from the table above to perform operations...", this);
-    m_selectedDetailsLabel->setStyleSheet("color: #94a3b8; font-size: 13px;");
-    cardLayout->addWidget(m_selectedDetailsLabel, 1);
-
-    m_revealBtn = new QPushButton("Reveal", this);
-    m_revealBtn->setProperty("class", "secondary-btn");
-    m_revealBtn->setEnabled(false);
-    connect(m_revealBtn, &QPushButton::clicked, this, &LargeFilesView::onRevealClicked);
-
-    m_deleteBtn = new QPushButton("Move to Trash", this);
-    m_deleteBtn->setProperty("class", "danger-btn");
-    m_deleteBtn->setEnabled(false);
-    connect(m_deleteBtn, &QPushButton::clicked, this, &LargeFilesView::onDeleteClicked);
-
-    cardLayout->addWidget(m_revealBtn);
-    cardLayout->addWidget(m_deleteBtn);
-
-    mainLayout->addWidget(controlCard);
 }
 
 void LargeFilesView::setScanResult(std::shared_ptr<FileSystemNode> root) {
     m_rootNode = root;
-    populateTable();
-}
-
-void LargeFilesView::clear() {
-    m_rootNode.reset();
-    m_currentFiles.clear();
-    m_tableWidget->setRowCount(0);
-    m_revealBtn->setEnabled(false);
-    m_deleteBtn->setEnabled(false);
-    m_selectedDetailsLabel->setText("Select a file from the table above to perform operations...");
-}
-
-void LargeFilesView::onLimitChanged(int index) {
-    Q_UNUSED(index);
-    populateTable();
-}
-
-void LargeFilesView::populateTable() {
-    m_tableWidget->setRowCount(0);
-    if (!m_rootNode) return;
-
-    int limit = m_limitCombo->currentData().toInt();
-    m_currentFiles = m_largeFileService.findLargeFiles(m_rootNode, limit);
-
-    m_tableWidget->setRowCount(m_currentFiles.size());
-
-    for (int i = 0; i < m_currentFiles.size(); ++i) {
-        const auto& file = m_currentFiles[i];
-
-        auto nameItem = new QTableWidgetItem(file.name);
-        auto catItem = new QTableWidgetItem(file.category);
-        auto sizeItem = new QTableWidgetItem(formatBytes(file.size));
-        
-        // Right align sizes
-        sizeItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-
-        auto dateItem = new QTableWidgetItem(file.lastModified.toString("yyyy-MM-dd hh:mm:ss"));
-        auto pathItem = new QTableWidgetItem(file.path);
-
-        // Muted grey for full paths
-        pathItem->setForeground(QColor("#64748b"));
-
-        m_tableWidget->setItem(i, 0, nameItem);
-        m_tableWidget->setItem(i, 1, catItem);
-        m_tableWidget->setItem(i, 2, sizeItem);
-        m_tableWidget->setItem(i, 3, dateItem);
-        m_tableWidget->setItem(i, 4, pathItem);
-    }
-
-    // Set proportional header sizing
-    m_tableWidget->horizontalHeader()->resizeSection(0, 200);
-    m_tableWidget->horizontalHeader()->resizeSection(1, 100);
-    m_tableWidget->horizontalHeader()->resizeSection(2, 100);
-    m_tableWidget->horizontalHeader()->resizeSection(3, 140);
-}
-
-void LargeFilesView::onTableSelectionChanged() {
-    int row = m_tableWidget->currentRow();
-    if (row >= 0 && row < m_currentFiles.size()) {
-        const auto& file = m_currentFiles[row];
-        m_selectedDetailsLabel->setText(QString("Selected: %1 (%2)").arg(file.name, formatBytes(file.size)));
-        m_revealBtn->setEnabled(true);
-        m_deleteBtn->setEnabled(true);
+    if (!root) {
+        m_model->removeRows(0, m_model->rowCount());
+        m_statusLabel->setText("No scan loaded. Scan a drive first.");
+        m_refreshBtn->setEnabled(false);
     } else {
-        m_revealBtn->setEnabled(false);
-        m_deleteBtn->setEnabled(false);
-        m_selectedDetailsLabel->setText("Select a file from the table above to perform operations...");
+        m_refreshBtn->setEnabled(true);
     }
+    onSelectionChanged();
 }
 
-void LargeFilesView::onRevealClicked() {
-    int row = m_tableWidget->currentRow();
-    if (row >= 0 && row < m_currentFiles.size()) {
-        m_fileOpService.showInExplorer(m_currentFiles[row].path);
+void LargeFilesView::setupUI() {
+    auto* main = new QVBoxLayout(this);
+    main->setContentsMargins(16, 16, 16, 16);
+
+    auto* title = new QLabel("Large Files Hunter");
+    title->setStyleSheet("font-size: 20px; font-weight: bold;");
+    main->addWidget(title);
+
+    auto* desc = new QLabel("The largest files under the scan root, largest first. "
+                             "Open a file to inspect it, or delete it (Recycle Bin or "
+                             "permanent, with confirmation) to reclaim space.");
+    desc->setWordWrap(true);
+    main->addWidget(desc);
+
+    auto* bar = new QHBoxLayout();
+    auto* backBtn = new QPushButton("Back to Tools", this);
+    connect(backBtn, &QPushButton::clicked, this, &LargeFilesView::backRequested);
+    bar->addWidget(backBtn);
+    m_refreshBtn = new QPushButton("Refresh", this);
+    m_refreshBtn->setEnabled(false);
+    connect(m_refreshBtn, &QPushButton::clicked, this, &LargeFilesView::showResults);
+    bar->addWidget(m_refreshBtn);
+    bar->addStretch();
+    m_openBtn = new QPushButton("Open", this);
+    m_openBtn->setEnabled(false);
+    connect(m_openBtn, &QPushButton::clicked, this, &LargeFilesView::onOpenClicked);
+    bar->addWidget(m_openBtn);
+    m_deleteBtn = new QPushButton("Delete", this);
+    m_deleteBtn->setEnabled(false);
+    connect(m_deleteBtn, &QPushButton::clicked, this, &LargeFilesView::onDeleteClicked);
+    bar->addWidget(m_deleteBtn);
+    main->addLayout(bar);
+
+    m_statusLabel = new QLabel("No scan loaded. Scan a drive first.", this);
+    m_statusLabel->setWordWrap(true);
+    main->addWidget(m_statusLabel);
+
+    m_model = new QStandardItemModel(this);
+    m_model->setHorizontalHeaderLabels({"Name", "Size", "Path", "Modified"});
+    m_model->setSortRole(Qt::UserRole);
+    m_tableView = new QTableView(this);
+    m_tableView->setModel(m_model);
+    m_tableView->setSortingEnabled(true);
+    m_tableView->setSelectionBehavior(QAbstractItemView::SelectRows);
+    m_tableView->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_tableView->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_tableView->horizontalHeader()->setStretchLastSection(true);
+    m_tableView->setColumnWidth(0, 220);
+    m_tableView->setColumnWidth(1, 100);
+    m_tableView->setColumnWidth(2, 320);
+    connect(m_tableView->selectionModel(), &QItemSelectionModel::selectionChanged,
+            this, &LargeFilesView::onSelectionChanged);
+    connect(m_tableView, &QTableView::doubleClicked,
+            this, &LargeFilesView::onRowDoubleClicked);
+    main->addWidget(m_tableView, 1);
+}
+
+void LargeFilesView::showResults() {
+    m_model->removeRows(0, m_model->rowCount());
+    if (!m_rootNode) {
+        m_statusLabel->setText("No scan loaded. Scan a drive first.");
+        onSelectionChanged();
+        return;
+    }
+    // Synchronous and bounded: the service keeps a min-heap of at most
+    // `limit` entries, so this is O(files) time and O(100) memory.
+    const auto large = m_largeFileService.findLargeFiles(m_rootNode, 100);
+    qint64 totalBytes = 0;
+    for (const auto& f : large) {
+        totalBytes += f.size;
+        auto* nameItem = new QStandardItem(f.name);
+        nameItem->setData(f.path, Qt::UserRole);
+        auto* sizeItem = new QStandardItem(formatBytes(f.size));
+        sizeItem->setData(f.size, Qt::UserRole);
+        sizeItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        auto* pathItem = new QStandardItem(f.path);
+        pathItem->setData(f.path, Qt::UserRole);
+        auto* modItem = new QStandardItem(
+            f.lastModified.isValid()
+                ? QLocale().toString(f.lastModified, QLocale::ShortFormat)
+                : QStringLiteral("Unknown"));
+        modItem->setData(f.lastModified, Qt::UserRole);
+        m_model->appendRow({nameItem, sizeItem, pathItem, modItem});
+    }
+    m_tableView->sortByColumn(1, Qt::DescendingOrder);
+    m_statusLabel->setText(large.isEmpty()
+        ? QString("No files found under %1.").arg(m_rootNode->getPath())
+        : QString("Top %1 largest files under %2 — %3 total.")
+              .arg(large.size()).arg(m_rootNode->getPath()).arg(formatBytes(totalBytes)));
+    onSelectionChanged();
+}
+
+QString LargeFilesView::selectedPath() const {
+    const auto indexes = m_tableView->selectionModel()->selectedRows();
+    if (indexes.isEmpty()) {
+        return QString();
+    }
+    return m_model->data(indexes.first(), Qt::UserRole).toString();
+}
+
+void LargeFilesView::onSelectionChanged() {
+    const bool hasSelection = !selectedPath().isEmpty();
+    m_openBtn->setEnabled(hasSelection);
+    m_deleteBtn->setEnabled(hasSelection);
+}
+
+void LargeFilesView::onOpenClicked() {
+    const QString path = selectedPath();
+    if (!path.isEmpty()) {
+        emit openFileRequested(path);
     }
 }
 
 void LargeFilesView::onDeleteClicked() {
-    int row = m_tableWidget->currentRow();
-    if (row < 0 || row >= m_currentFiles.size()) return;
-
-    const auto& file = m_currentFiles[row];
-
-    auto reply = QMessageBox::question(this, "Move to Recycle Bin?", 
-                                       QString("Are you sure you want to move this file to the Recycle Bin?\n\n%1").arg(file.name),
-                                       QMessageBox::Yes | QMessageBox::No);
-
-    if (reply == QMessageBox::Yes) {
-        bool ok = m_fileOpService.moveToTrash(file.path);
-        if (ok) {
-            QMessageBox::information(this, "Success", "File moved to Recycle Bin successfully.");
-            populateTable(); // Reload table
-            onTableSelectionChanged(); // Reset details
-        } else {
-            QMessageBox::critical(this, "Error", "Failed to delete file. It might be in use or write protected.");
-        }
+    const QString path = selectedPath();
+    if (!path.isEmpty()) {
+        emit deleteFileRequested(path);
     }
 }
 
-void LargeFilesView::onCustomContextMenu(const QPoint& pos) {
-    int row = m_tableWidget->currentRow();
-    if (row < 0 || row >= m_currentFiles.size()) return;
-
-    const auto& file = m_currentFiles[row];
-
-    QMenu menu(this);
-    auto openAct = menu.addAction("Open File");
-    auto revealAct = menu.addAction("Reveal in File Explorer");
-    menu.addSeparator();
-    auto trashAct = menu.addAction("Move to Recycle Bin");
-    auto deleteAct = menu.addAction("Delete Permanently");
-
-    QAction* selected = menu.exec(m_tableWidget->viewport()->mapToGlobal(pos));
-    if (!selected) return;
-
-    if (selected == openAct) {
-        m_fileOpService.openFile(file.path);
-    } else if (selected == revealAct) {
-        m_fileOpService.showInExplorer(file.path);
-    } else if (selected == trashAct) {
-        onDeleteClicked();
-    } else if (selected == deleteAct) {
-        auto reply = QMessageBox::warning(this, "PERMANENT DELETE?", 
-                                           QString("WARNING: This will permanently delete the file from your computer! This action CANNOT be undone!\n\nDelete %1?").arg(file.name),
-                                           QMessageBox::Yes | QMessageBox::No);
-        if (reply == QMessageBox::Yes) {
-            bool ok = m_fileOpService.deletePermanently(file.path);
-            if (ok) {
-                QMessageBox::information(this, "Success", "File permanently deleted.");
-                populateTable();
-                onTableSelectionChanged();
-            } else {
-                QMessageBox::critical(this, "Error", "Failed to delete file.");
-            }
+void LargeFilesView::onRowDoubleClicked(const QModelIndex& index) {
+    if (index.isValid()) {
+        const QString path = m_model->data(m_model->index(index.row(), 0), Qt::UserRole).toString();
+        if (!path.isEmpty()) {
+            emit openFileRequested(path);
         }
     }
 }
 
 QString LargeFilesView::formatBytes(qint64 bytes) {
-    double size = bytes;
-    QStringList units = {"B", "KB", "MB", "GB", "TB"};
-    int u = 0;
-    while (size >= 1024.0 && u < units.size() - 1) {
-        size /= 1024.0;
-        u++;
-    }
-    return QString::number(size, 'f', u > 0 ? 1 : 0) + " " + units[u];
+    if (bytes < 0) bytes = 0;
+    if (bytes >= (qint64)1099511627776LL) return QString::number(bytes / 1099511627776.0, 'f', 2) + " TB";
+    if (bytes >= 1073741824LL) return QString::number(bytes / 1073741824.0, 'f', 2) + " GB";
+    if (bytes >= 1048576LL)    return QString::number(bytes / 1048576.0, 'f', 2) + " MB";
+    if (bytes >= 1024LL)       return QString::number(bytes / 1024.0, 'f', 1) + " KB";
+    return QString::number(bytes) + " B";
 }

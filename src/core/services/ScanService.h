@@ -15,7 +15,9 @@
 // scan can pass explicit options instead; either way the worker only ever
 // reads the snapshot taken before start().
 struct ScanOptions {
-    int maxDepth = 4;               // Clamped to 0..50; negative is rejected.
+    int maxDepth = 20;              // Clamped to 0..50; negative is rejected.
+                                    // v2.2: was 4 — too shallow for a real
+                                    // drive (see SettingsManager.h).
     bool includeHidden = false;     // From SettingsManager::scanIncludeHidden().
     QStringList ignoredPaths;       // From SettingsManager::ignoredPaths().
                                     // A path equal to, or under, an ignored
@@ -85,7 +87,7 @@ public:
     // Starts a scan honouring SettingsManager (includeHidden, ignoredPaths)
     // and the given depth. maxDepth < 0 is rejected (scanCompleted(false),
     // no worker started); maxDepth > 50 is clamped to 50.
-    void startScan(const QString& path, int maxDepth = 4);
+    void startScan(const QString& path, int maxDepth = 20);
     // Same, with caller-supplied options (maxDepth still clamped/rejected
     // the same way). The options are snapshotted before the worker starts.
     void startScan(const QString& path, const ScanOptions& options);

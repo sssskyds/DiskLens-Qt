@@ -1,5 +1,10 @@
 <RCC>
     <qresource prefix="/styles">
-        <file>styles/dark_theme.qss</file>
+        <!-- v2.2: alias is REQUIRED. Without it the resource path is
+             :/styles/styles/dark_theme.qss (prefix + file path), while
+             MainWindow opened :/styles/dark_theme.qss — the open silently
+             failed and the app ran with the default light theme. That is
+             why the v2.1 build looked nothing like the dark prototype. -->
+        <file alias="dark_theme.qss">styles/dark_theme.qss</file>
     </qresource>
 </RCC>

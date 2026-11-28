@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(DiskLens VERSION 2.0.0 LANGUAGES CXX)
+project(DiskLens VERSION 2.2.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -65,6 +65,14 @@ set(SOURCES
     src/ui/views/BrowserView.cpp
     src/ui/views/ToolsView.h
     src/ui/views/ToolsView.cpp
+    src/ui/views/LargeFilesView.h
+    src/ui/views/LargeFilesView.cpp
+    src/ui/views/DuplicatesView.h
+    src/ui/views/DuplicatesView.cpp
+    src/ui/views/AdvancedSearchView.h
+    src/ui/views/AdvancedSearchView.cpp
+    src/ui/views/OldFilesView.h
+    src/ui/views/OldFilesView.cpp
     src/ui/views/CleanupView.h
     src/ui/views/CleanupView.cpp
     src/ui/views/OrganizerView.h
