@@ -33,9 +33,11 @@ bool TemplateService::addTemplate(const OrganizerTemplate& tmpl) {
     m_lastError.clear();
     OrganizerTemplate clean = tmpl;
     clean.name = sanitizeName(tmpl.name);
-    QString error;
-    if (!validateTemplate(clean, &error)) {
-        m_lastError = error;
+    // NOTE: do NOT name this local "error" - it shadows the error() signal
+    // and "emit error(...)" then fails with C2064 on MSVC.
+    QString validationError;
+    if (!validateTemplate(clean, &validationError)) {
+        m_lastError = validationError;
         emit error(m_lastError);
         return false;
     }
@@ -54,9 +56,11 @@ bool TemplateService::updateTemplate(const OrganizerTemplate& tmpl) {
     m_lastError.clear();
     OrganizerTemplate clean = tmpl;
     clean.name = sanitizeName(tmpl.name);
-    QString error;
-    if (!validateTemplate(clean, &error)) {
-        m_lastError = error;
+    // NOTE: do NOT name this local "error" - it shadows the error() signal
+    // and "emit error(...)" then fails with C2064 on MSVC.
+    QString validationError;
+    if (!validateTemplate(clean, &validationError)) {
+        m_lastError = validationError;
         emit error(m_lastError);
         return false;
     }

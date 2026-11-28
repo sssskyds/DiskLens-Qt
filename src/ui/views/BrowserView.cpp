@@ -9,6 +9,7 @@
 #include <QFileIconProvider>
 #include <QFileInfo>
 #include <QApplication>
+#include <QLocale>
 #include <QStyle>
 #include <algorithm>
 
@@ -104,7 +105,8 @@ QVariant FileTableModel::data(const QModelIndex& index, int role) const {
                                                       : node->getExtension());
             case ModifiedColumn: {
                 const QDateTime dt = node->getLastModified();
-                return dt.isValid() ? dt.toString(Qt::DefaultLocaleShortDate)
+                // Qt 6 removed Qt::DefaultLocaleShortDate; use QLocale().
+                return dt.isValid() ? QLocale().toString(dt, QLocale::ShortFormat)
                                     : QStringLiteral("Unknown");
             }
             case PathColumn: return node->getPath();

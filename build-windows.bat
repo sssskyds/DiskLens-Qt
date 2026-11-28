@@ -1,15 +1,15 @@
 @echo off
-REM DiskLens-Qt v2 — Windows build (Qt 6.8 LTS, MSVC 2022 64-bit).
+REM DiskLens-Qt v2 - Windows build (Qt 6.8 LTS, MSVC 2022 64-bit).
 REM Honours QT_DIR (folder containing lib\cmake\Qt6Config.cmake) or
 REM CMAKE_PREFIX_PATH. Example:
-REM   set QT_DIR=C:\Qt\6.8.0\msvc2022_64
+REM   set QT_DIR=C:\Qt\6.8.3\msvc2022_64
 REM   build-windows.bat
 setlocal
 if defined QT_DIR (
   if not defined CMAKE_PREFIX_PATH set CMAKE_PREFIX_PATH=%QT_DIR%
 )
 if not defined CMAKE_PREFIX_PATH (
-  echo ERROR: set QT_DIR to your Qt install, e.g. C:\Qt\6.8.0\msvc2022_64
+  echo ERROR: set QT_DIR to your Qt install, e.g. C:\Qt\6.8.3\msvc2022_64
   exit /b 1
 )
 cmake -S . -B build -DCMAKE_PREFIX_PATH="%CMAKE_PREFIX_PATH%" -DCMAKE_BUILD_TYPE=Release

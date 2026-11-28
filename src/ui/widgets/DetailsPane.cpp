@@ -4,6 +4,7 @@
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QScrollArea>
+#include <QLocale>
 #include <algorithm>
 #include <cmath>
 
@@ -122,8 +123,10 @@ void DetailsPane::setNode(std::shared_ptr<FileSystemNode> node) {
     m_pathLabel->setText(m_node->getPath());
     m_sizeLabel->setText(formatBytes(m_node->getSize()));
     const QDateTime modified = m_node->getLastModified();
+    // Qt 6 removed Qt::DefaultLocaleShortDate; the documented replacement
+    // is QLocale().toString(date, QLocale::ShortFormat).
     m_modifiedLabel->setText(modified.isValid()
-                                 ? modified.toString(Qt::DefaultLocaleShortDate)
+                                 ? QLocale().toString(modified, QLocale::ShortFormat)
                                  : QStringLiteral("Unknown"));
     m_typeLabel->setText(m_node->isDirectory()
                              ? QStringLiteral("Folder")
@@ -179,7 +182,9 @@ void DetailsPane::refreshAnalysis() {
 
     QStringList lines;
     lines << QStringLiteral("Items: %1").arg(children.size());
-    const int shown = std::min(5, children.size());
+    // QVector::size() is qsizetype in Qt 6; std::min(5, size) is ambiguous
+    // (int vs qsizetype) on MSVC, so cast the literal.
+    const int shown = static_cast<int>(std::min(children.size(), static_cast<qsizetype>(5)));
     if (shown > 0) {
         lines << "Largest children:";
         for (int i = 0; i < shown; ++i) {

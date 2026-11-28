@@ -1,6 +1,26 @@
 # DiskLens-Qt v2 — QA Report (static only)
 
 **Date:** 2026-11-28
+
+## v2.1 — real Windows build, 2026-11-28 (MSVC 19.51, Qt 6.8.3)
+
+The first real build on Windows failed to compile with 3 distinct errors
+(static QA had missed all three). Fixed in v2.1; not yet re-built:
+
+1. `TemplateService.cpp` — local `QString error;` in `addTemplate()` /
+   `updateTemplate()` shadowed the `error()` signal, so `emit error(...)`
+   failed with C2064. Renamed the local to `validationError`.
+2. `DetailsPane.cpp:126`, `BrowserView.cpp:107` — `Qt::DefaultLocaleShortDate`
+   was removed in Qt 6. Replaced with `QLocale().toString(dt, QLocale::ShortFormat)`
+   (the documented Qt 6 replacement).
+3. `DetailsPane.cpp:182`, `HomeView.cpp:162` — `std::min(5, vec.size())` is
+   ambiguous on MSVC because `QVector::size()` is `qsizetype` in Qt 6 vs
+   `int` literal. Cast the literal to `qsizetype`.
+4. `build-windows.bat` — was LF-only with a Unicode em-dash; rewritten
+   CRLF / ASCII only.
+
+The `Could NOT find WrapVulkanHeaders` message during configure is a
+harmless warning; configure succeeded.
 **Honest caveat up front:** this project was **not compiled, linked, or
 run**. There is no Qt toolchain on the build machine (cmake/g++ only,
 no qmake/Qt libraries), so no compile or runtime verification was

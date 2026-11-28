@@ -159,7 +159,9 @@ void HomeView::refreshStats() {
 
     // By-type breakdown (top 5 by size).
     QStringList typeLines;
-    const int typeShown = std::min(5, categories.size());
+    // QVector::size() is qsizetype in Qt 6; std::min(5, size) is ambiguous
+    // (int vs qsizetype) on MSVC, so cast the literal.
+    const int typeShown = static_cast<int>(std::min(categories.size(), static_cast<qsizetype>(5)));
     for (int i = 0; i < typeShown; ++i) {
         const auto& cat = categories[i];
         typeLines << QStringLiteral("%1: %2 (%3 files, %4%)")
