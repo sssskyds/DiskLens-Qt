@@ -1,21 +1,72 @@
-/* Dark Theme QSS for DiskLens Premium Storage Analyzer */
+/* Dark Theme QSS for DiskLens v2 — file-manager UI.
+   Palette: cyan #00d4ff / violet #7c3aed on #060a13.
+   Notes: no global `* { background: transparent }` (it made widgets
+   inherit stray backgrounds); muted body text is #94a3b8, which passes
+   WCAG AA on #060a13, unlike the old #64748b. No emoji anywhere.
+   v2.3: the base QWidget rule now also sets a dark background. In v2.2
+   it set only the text colour, so every plain QWidget (Details pane,
+   scroll-area viewports, drives container, drive cards) kept the OS
+   WHITE background with light text. More specific rules below still
+   win for buttons / inputs / tables (same specificity, later in file,
+   or higher via class/ID selectors). QLabel is transparent so labels
+   never paint a solid block over their parent. */
 
-* {
+QMainWindow, QWidget {
     color: #e2e8f0;
+    background-color: #060a13;
     font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
     font-size: 13px;
+}
+
+QLabel {
     background-color: transparent;
 }
 
-/* Main Window */
+/* Scroll areas: the viewport is a plain QWidget child, so without this
+   it showed the OS background at the edges of short content. */
+QScrollArea {
+    background-color: #060a13;
+    border: none;
+}
+
+QScrollArea > QWidget {
+    background-color: #060a13;
+}
+
 QMainWindow {
     background-color: #060a13;
 }
 
-/* Sidebar Styling */
-QFrame#sidebarFrame {
+/* Sidebar */
+QFrame#sidebarFrame, QWidget#sidebarFrame {
     background-color: #0a0f1d;
     border-right: 1px solid #1e293b;
+}
+
+/* v2.3: the sidebar scroll area (whole sidebar scrolls) and the drives
+   container must match the sidebar, not the page background. */
+QWidget#sidebarFrame QScrollArea > QWidget {
+    background-color: #0a0f1d;
+}
+
+QWidget#drivesContainer {
+    background-color: #0a0f1d;
+}
+
+/* v2.3: Details pane (objectName "detailsPane", set in MainWindow) and
+   its scroll content — in v2.2 this was a plain QWidget on the OS white
+   background, i.e. light text on white. */
+QWidget#detailsPane {
+    background-color: #0a0f1d;
+    border-left: 1px solid #1e293b;
+}
+
+QWidget#detailsPane QScrollArea > QWidget {
+    background-color: #0a0f1d;
+}
+
+QWidget#detailsPaneContent {
+    background-color: #0a0f1d;
 }
 
 QLabel#logoLabel {
@@ -31,8 +82,8 @@ QPushButton.sidebar-btn {
     border-radius: 6px;
     color: #94a3b8;
     text-align: left;
-    padding: 12px 16px;
-    font-size: 14px;
+    padding: 10px 14px;
+    font-size: 13px;
     font-weight: 500;
 }
 
@@ -41,14 +92,20 @@ QPushButton.sidebar-btn:hover {
     color: #e2e8f0;
 }
 
-QPushButton.sidebar-btn:checked {
-    background-color: rgba(0, 212, 255, 0.1);
-    color: #00d4ff;
-    border-left: 3px solid #00d4ff;
-    font-weight: 600;
+QPushButton.sidebar-btn:pressed {
+    background-color: rgba(0, 212, 255, 0.08);
 }
 
-/* Card Views & Containers */
+QPushButton.sidebar-btn:disabled {
+    color: #475569;
+}
+
+QPushButton.sidebar-btn:focus {
+    border: 1px solid #00d4ff;
+    outline: none;
+}
+
+/* Cards */
 QFrame.card {
     background-color: rgba(255, 255, 255, 0.02);
     border: 1px solid rgba(255, 255, 255, 0.06);
@@ -60,14 +117,13 @@ QFrame.card:hover {
     background-color: rgba(255, 255, 255, 0.03);
 }
 
-/* Dashboard Summary Panel */
 QFrame#summaryPanel {
     background-color: rgba(124, 58, 237, 0.05);
     border: 1px solid rgba(124, 58, 237, 0.15);
     border-radius: 8px;
 }
 
-/* Headings */
+/* Headings and muted text (#94a3b8 keeps AA contrast on #060a13) */
 QLabel.heading-1 {
     font-size: 22px;
     font-weight: bold;
@@ -81,18 +137,19 @@ QLabel.heading-2 {
 }
 
 QLabel.muted-text {
-    color: #64748b;
+    color: #94a3b8;
     font-size: 12px;
 }
 
-/* Table Headers and Cells */
-QTableWidget, QTreeView, QTableView {
+/* Tables and trees */
+QTableWidget, QTreeView, QTableView, QListView {
     background-color: rgba(10, 15, 29, 0.6);
     border: 1px solid #1e293b;
     border-radius: 6px;
     gridline-color: rgba(255, 255, 255, 0.03);
     selection-background-color: rgba(0, 212, 255, 0.12);
     selection-color: #00d4ff;
+    alternate-background-color: rgba(255, 255, 255, 0.015);
 }
 
 QHeaderView::section {
@@ -115,6 +172,12 @@ QTableWidget::item, QTableView::item {
 
 QTableWidget::item:hover, QTableView::item:hover {
     background-color: rgba(255, 255, 255, 0.02);
+}
+
+QListView::item:selected {
+    background-color: rgba(124, 58, 237, 0.25);
+    color: #c4b5fd;
+    border-left: 3px solid #7c3aed;
 }
 
 /* Scrollbars */
@@ -158,7 +221,7 @@ QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
     width: 0px;
 }
 
-/* Custom Interactive Widgets and Controls */
+/* Inputs */
 QComboBox {
     background-color: #0f172a;
     border: 1px solid #334155;
@@ -170,6 +233,17 @@ QComboBox {
 
 QComboBox:hover {
     border-color: #00d4ff;
+}
+
+QComboBox:focus {
+    border: 1px solid #00d4ff;
+    outline: none;
+}
+
+QComboBox:disabled {
+    color: #475569;
+    border-color: #1e293b;
+    background-color: #0a0f1d;
 }
 
 QComboBox::drop-down {
@@ -193,6 +267,46 @@ QLineEdit {
 
 QLineEdit:focus {
     border: 1px solid #00d4ff;
+    outline: none;
+}
+
+QLineEdit:disabled {
+    color: #475569;
+    border-color: #1e293b;
+    background-color: #0a0f1d;
+}
+
+QLineEdit:read-only {
+    color: #94a3b8;
+}
+
+/* Buttons */
+QPushButton {
+    background-color: #1e293b;
+    border: 1px solid #334155;
+    color: #f1f5f9;
+    border-radius: 6px;
+    padding: 8px 16px;
+}
+
+QPushButton:hover {
+    background-color: #334155;
+    border-color: #475569;
+}
+
+QPushButton:pressed {
+    background-color: #0f172a;
+}
+
+QPushButton:disabled {
+    color: #475569;
+    background-color: #0f172a;
+    border-color: #1e293b;
+}
+
+QPushButton:focus {
+    border: 1px solid #00d4ff;
+    outline: none;
 }
 
 QPushButton.primary-btn {
@@ -212,6 +326,11 @@ QPushButton.primary-btn:pressed {
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #00bada, stop:1 #6d28d9);
 }
 
+QPushButton.primary-btn:disabled {
+    background: #1e293b;
+    color: #475569;
+}
+
 QPushButton.secondary-btn {
     background-color: #1e293b;
     border: 1px solid #334155;
@@ -229,6 +348,12 @@ QPushButton.secondary-btn:pressed {
     background-color: #0f172a;
 }
 
+QPushButton.secondary-btn:disabled {
+    color: #475569;
+    background-color: #0f172a;
+    border-color: #1e293b;
+}
+
 QPushButton.danger-btn {
     background-color: rgba(248, 81, 73, 0.15);
     border: 1px solid rgba(248, 81, 73, 0.4);
@@ -243,13 +368,47 @@ QPushButton.danger-btn:hover {
     border-color: #f85149;
 }
 
+QPushButton.danger-btn:disabled {
+    color: #475569;
+    background-color: #0f172a;
+    border-color: #1e293b;
+}
+
+QToolButton {
+    background-color: transparent;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    color: #94a3b8;
+    padding: 6px 10px;
+}
+
+QToolButton:hover {
+    background-color: rgba(255, 255, 255, 0.04);
+    color: #e2e8f0;
+}
+
+QToolButton:checked {
+    background-color: rgba(0, 212, 255, 0.1);
+    color: #00d4ff;
+    border-color: rgba(0, 212, 255, 0.4);
+}
+
+QToolButton:disabled {
+    color: #475569;
+}
+
+QToolButton:focus {
+    border: 1px solid #00d4ff;
+    outline: none;
+}
+
 /* Dialogs */
 QDialog {
     background-color: #0a0f1d;
     border: 1px solid #1e293b;
 }
 
-/* ProgressBar */
+/* Progress bars */
 QProgressBar {
     background-color: rgba(255, 255, 255, 0.05);
     border: 1px solid rgba(255, 255, 255, 0.08);
@@ -264,7 +423,11 @@ QProgressBar::chunk {
     border-radius: 4px;
 }
 
-/* Group Boxes */
+QProgressBar:disabled {
+    color: #475569;
+}
+
+/* Group boxes */
 QGroupBox {
     background-color: rgba(255, 255, 255, 0.02);
     border: 1px solid #1e293b;
@@ -282,7 +445,7 @@ QGroupBox::title {
     color: #00d4ff;
 }
 
-/* Spin Boxes */
+/* Spin boxes */
 QSpinBox, QDoubleSpinBox {
     background-color: #0f172a;
     border: 1px solid #334155;
@@ -293,6 +456,13 @@ QSpinBox, QDoubleSpinBox {
 
 QSpinBox:focus, QDoubleSpinBox:focus {
     border-color: #00d4ff;
+    outline: none;
+}
+
+QSpinBox:disabled, QDoubleSpinBox:disabled {
+    color: #475569;
+    border-color: #1e293b;
+    background-color: #0a0f1d;
 }
 
 QSpinBox::up-button, QSpinBox::down-button,
@@ -307,7 +477,7 @@ QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover {
     background-color: #334155;
 }
 
-/* Date/Time Edit */
+/* Date/time edits */
 QDateTimeEdit, QDateEdit, QTimeEdit {
     background-color: #0f172a;
     border: 1px solid #334155;
@@ -318,6 +488,13 @@ QDateTimeEdit, QDateEdit, QTimeEdit {
 
 QDateTimeEdit:focus, QDateEdit:focus {
     border-color: #00d4ff;
+    outline: none;
+}
+
+QDateTimeEdit:disabled, QDateEdit:disabled {
+    color: #475569;
+    border-color: #1e293b;
+    background-color: #0a0f1d;
 }
 
 QDateTimeEdit::drop-down, QDateEdit::drop-down {
@@ -326,7 +503,7 @@ QDateTimeEdit::drop-down, QDateEdit::drop-down {
     border-radius: 0 6px 6px 0;
 }
 
-/* Calendar Popup */
+/* Calendar popup */
 QCalendarWidget {
     background-color: #0f172a;
     border: 1px solid #334155;
@@ -341,6 +518,10 @@ QCalendarWidget QTableView {
 QCheckBox {
     spacing: 8px;
     color: #e2e8f0;
+}
+
+QCheckBox:disabled {
+    color: #475569;
 }
 
 QCheckBox::indicator {
@@ -360,7 +541,16 @@ QCheckBox::indicator:checked {
     border-color: #00d4ff;
 }
 
-/* Text Edit (read-only previews) */
+QCheckBox::indicator:disabled {
+    border-color: #1e293b;
+    background-color: #0a0f1d;
+}
+
+QCheckBox:focus {
+    outline: none;
+}
+
+/* Text edits */
 QTextEdit {
     background-color: #0d1117;
     border: 1px solid #1e293b;
@@ -373,9 +563,14 @@ QTextEdit {
 
 QTextEdit:focus {
     border-color: rgba(0, 212, 255, 0.3);
+    outline: none;
 }
 
-/* List Widget */
+QTextEdit:disabled {
+    color: #475569;
+}
+
+/* Lists */
 QListWidget {
     background-color: #0d1117;
     border: 1px solid #1e293b;
@@ -419,7 +614,7 @@ QToolTip {
     font-size: 12px;
 }
 
-/* Menu Bar */
+/* Menus */
 QMenuBar {
     background-color: #060a13;
     color: #e2e8f0;
@@ -453,13 +648,17 @@ QMenu::item:selected {
     color: #c4b5fd;
 }
 
+QMenu::item:disabled {
+    color: #475569;
+}
+
 QMenu::separator {
     height: 1px;
     background-color: #1e293b;
     margin: 4px 8px;
 }
 
-/* Tab Widget (if used) */
+/* Tabs */
 QTabWidget::pane {
     border: 1px solid #1e293b;
     background-color: rgba(10, 15, 29, 0.8);
@@ -487,7 +686,31 @@ QTabBar::tab:hover:!selected {
     color: #e2e8f0;
 }
 
-/* Alternating row colors for tables */
-QTableWidget, QTableView {
-    alternate-background-color: rgba(255, 255, 255, 0.015);
+QTabBar::tab:disabled {
+    color: #475569;
+}
+
+/* Status bar */
+QStatusBar {
+    background-color: #0a0f1d;
+    color: #94a3b8;
+    border-top: 1px solid #1e293b;
+}
+
+QStatusBar::item {
+    border: none;
+}
+
+/* Toolbar */
+QToolBar {
+    background-color: #0a0f1d;
+    border-bottom: 1px solid #1e293b;
+    spacing: 4px;
+    padding: 4px;
+}
+
+QToolBar::separator {
+    background-color: #1e293b;
+    width: 1px;
+    margin: 4px 6px;
 }

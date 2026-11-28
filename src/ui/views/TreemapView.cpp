@@ -1,9 +1,8 @@
-#include "TreemapView.h"
+#include "ui/views/TreemapView.h"
+
 #include <QVBoxLayout>
 #include <QHBoxLayout>
-#include <QComboBox>
-#include <QMessageBox>
-#include <QDebug>
+#include <QMenu>
 
 TreemapView::TreemapView(QWidget* parent)
     : QWidget(parent)
@@ -13,176 +12,125 @@ TreemapView::TreemapView(QWidget* parent)
 
 void TreemapView::setupUI() {
     auto mainLayout = new QVBoxLayout(this);
-    mainLayout->setContentsMargins(20, 20, 20, 20);
-    mainLayout->setSpacing(15);
+    mainLayout->setContentsMargins(16, 16, 16, 16);
+    mainLayout->setSpacing(12);
 
-    // Header Controls
     auto headerLayout = new QHBoxLayout();
-    auto titleLabel = new QLabel("Space Map Visualizer", this);
-    titleLabel->setStyleSheet("font-size: 24px; font-weight: bold; color: #ffffff;");
+    auto titleLabel = new QLabel("Space Map", this);
+    titleLabel->setProperty("class", "heading-1");
     headerLayout->addWidget(titleLabel);
+    headerLayout->addStretch();
 
-    // Color Mode Combobox
-    auto modeLayout = new QHBoxLayout();
-    auto modeLabel = new QLabel("Color Mode:", this);
-    modeLabel->setStyleSheet("color: #94a3b8;");
-    auto modeCombo = new QComboBox(this);
-    modeCombo->addItem("File Category");
-    modeCombo->addItem("Folder Depth");
-    connect(modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, &TreemapView::onColorModeChanged);
-    
-    modeLayout->addWidget(modeLabel);
-    modeLayout->addWidget(modeCombo);
-    headerLayout->addLayout(modeLayout);
-
+    auto modeLabel = new QLabel("Colour by:", this);
+    modeLabel->setProperty("class", "muted-text");
+    headerLayout->addWidget(modeLabel);
+    m_modeCombo = new QComboBox(this);
+    m_modeCombo->addItem("File Category");
+    m_modeCombo->addItem("Folder Depth");
+    connect(m_modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &TreemapView::onColorModeChanged);
+    headerLayout->addWidget(m_modeCombo);
     mainLayout->addLayout(headerLayout);
 
-    // Hovered Path Indicator Bar
-    m_hoveredPathLabel = new QLabel("Hover over a block to view its path...", this);
-    m_hoveredPathLabel->setStyleSheet("background-color: rgba(255, 255, 255, 0.02); padding: 8px 12px; border-radius: 6px; color: #94a3b8; border: 1px solid rgba(255,255,255,0.04);");
+    m_hoveredPathLabel = new QLabel("Hover over a block to view its path.", this);
+    m_hoveredPathLabel->setProperty("class", "muted-text");
     mainLayout->addWidget(m_hoveredPathLabel);
 
-    // Main Treemap Widget
     m_treemapWidget = new TreemapWidget(this);
-    connect(m_treemapWidget, &TreemapWidget::nodeHovered, this, &TreemapView::onNodeHovered);
-    connect(m_treemapWidget, &TreemapWidget::nodeClicked, this, &TreemapView::onNodeClicked);
-    connect(m_treemapWidget, &TreemapWidget::nodeDoubleClicked, this, &TreemapView::onNodeDoubleClicked);
+    connect(m_treemapWidget, &TreemapWidget::nodeHovered,
+            this, &TreemapView::onNodeHovered);
+    connect(m_treemapWidget, &TreemapWidget::nodeClicked,
+            this, &TreemapView::onNodeClicked);
+    connect(m_treemapWidget, &TreemapWidget::nodeDoubleClicked,
+            this, &TreemapView::onNodeDoubleClicked);
+    // v2.3: right-click menu — the treemap had none at all. The menu
+    // selects the cell itself (onCustomContextMenu emits nodeSelected)
+    // because a right press no longer fires nodeClicked.
+    m_treemapWidget->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_treemapWidget, &TreemapWidget::customContextMenuRequested,
+            this, &TreemapView::onCustomContextMenu);
     mainLayout->addWidget(m_treemapWidget, 1);
-
-    // Bottom Selected Details Panel (Glassmorphism Card)
-    auto detailsCard = new QFrame(this);
-    detailsCard->setProperty("class", "card");
-    detailsCard->setStyleSheet(
-        "QFrame {"
-        "  background-color: rgba(255, 255, 255, 0.02);"
-        "  border: 1px solid rgba(255, 255, 255, 0.06);"
-        "  border-radius: 8px;"
-        "}"
-    );
-
-    auto cardLayout = new QHBoxLayout(detailsCard);
-    cardLayout->setContentsMargins(16, 12, 16, 12);
-    cardLayout->setSpacing(20);
-
-    auto textLayout = new QVBoxLayout();
-    m_selectedNameLabel = new QLabel("Select a block to explore details", this);
-    m_selectedNameLabel->setStyleSheet("font-size: 14px; font-weight: bold; color: #ffffff;");
-    
-    auto subDetailsLayout = new QHBoxLayout();
-    m_selectedSizeLabel = new QLabel("Size: --", this);
-    m_selectedSizeLabel->setStyleSheet("color: #94a3b8;");
-    m_selectedTypeLabel = new QLabel("Type: --", this);
-    m_selectedTypeLabel->setStyleSheet("color: #94a3b8;");
-    subDetailsLayout->addWidget(m_selectedSizeLabel);
-    subDetailsLayout->addWidget(m_selectedTypeLabel);
-    subDetailsLayout->addStretch();
-
-    textLayout->addWidget(m_selectedNameLabel);
-    textLayout->addLayout(subDetailsLayout);
-    cardLayout->addLayout(textLayout, 1);
-
-    // Actions Buttons
-    m_revealBtn = new QPushButton("Reveal in Explorer", this);
-    m_revealBtn->setProperty("class", "secondary-btn");
-    m_revealBtn->setEnabled(false);
-    connect(m_revealBtn, &QPushButton::clicked, this, &TreemapView::onRevealClicked);
-
-    m_deleteBtn = new QPushButton("Move to Trash", this);
-    m_deleteBtn->setProperty("class", "danger-btn");
-    m_deleteBtn->setEnabled(false);
-    connect(m_deleteBtn, &QPushButton::clicked, this, &TreemapView::onDeleteClicked);
-
-    cardLayout->addWidget(m_revealBtn);
-    cardLayout->addWidget(m_deleteBtn);
-
-    mainLayout->addWidget(detailsCard);
 }
 
 void TreemapView::setScanResult(std::shared_ptr<FileSystemNode> root) {
     m_treemapWidget->setRootNode(root);
-    clear();
+    m_selectedNode.reset();
+    m_hoveredPathLabel->setText("Hover over a block to view its path.");
 }
 
 void TreemapView::clear() {
     m_selectedNode.reset();
-    m_selectedNameLabel->setText("Select a block to explore details");
-    m_selectedSizeLabel->setText("Size: --");
-    m_selectedTypeLabel->setText("Type: --");
-    m_revealBtn->setEnabled(false);
-    m_deleteBtn->setEnabled(false);
-    m_hoveredPathLabel->setText("Hover over a block to view its path...");
+    m_treemapWidget->clear();
+    m_hoveredPathLabel->setText("Hover over a block to view its path.");
 }
 
 void TreemapView::onNodeHovered(std::shared_ptr<FileSystemNode> node) {
-    if (node) {
-        m_hoveredPathLabel->setText(node->getPath());
-    } else {
-        m_hoveredPathLabel->setText("Hover over a block to view its path...");
-    }
+    m_hoveredPathLabel->setText(node ? node->getPath()
+                                     : QStringLiteral("Hover over a block to view its path."));
 }
 
 void TreemapView::onNodeClicked(std::shared_ptr<FileSystemNode> node) {
-    if (!node) return;
-
+    if (!node) {
+        return;
+    }
     m_selectedNode = node;
-    m_selectedNameLabel->setText(node->getName());
-    m_selectedSizeLabel->setText("Size: " + formatBytes(node->getSize()));
-    m_selectedTypeLabel->setText(QString("Type: %1").arg(node->isDirectory() ? "Directory" : "File (" + node->getExtension() + ")"));
-
-    m_revealBtn->setEnabled(true);
-    // Don't allow trashing the root drive folder itself
-    m_deleteBtn->setEnabled(node->getParent() != nullptr);
+    emit nodeSelected(node);
 }
 
 void TreemapView::onNodeDoubleClicked(std::shared_ptr<FileSystemNode> node) {
-    if (node && !node->isDirectory()) {
-        m_fileOpService.openFile(node->getPath());
+    if (!node) {
+        return;
     }
-}
-
-void TreemapView::onRevealClicked() {
-    if (m_selectedNode) {
-        m_fileOpService.showInExplorer(m_selectedNode->getPath());
-    }
-}
-
-void TreemapView::onDeleteClicked() {
-    if (!m_selectedNode) return;
-
-    QString msg = QString("Are you sure you want to move this %1 to the Recycle Bin?\n\n%2")
-                      .arg(m_selectedNode->isDirectory() ? "folder" : "file")
-                      .arg(m_selectedNode->getName());
-
-    auto reply = QMessageBox::question(this, "Move to Recycle Bin?", msg, 
-                                       QMessageBox::Yes | QMessageBox::No);
-
-    if (reply == QMessageBox::Yes) {
-        bool ok = m_fileOpService.moveToTrash(m_selectedNode->getPath());
-        if (ok) {
-            QMessageBox::information(this, "Success", "Moved to Recycle Bin successfully.");
-            // Reset and clear selection
-            clear();
-            // In a complete tree model, we would remove the node and re-render the layout
-            // For now, simple reload/refresh is recommended, but let's just redraw
-            m_treemapWidget->update();
-        } else {
-            QMessageBox::critical(this, "Error", "Failed to move the item to the Recycle Bin. It might be in use or you lack permissions.");
-        }
+    if (node->isDirectory()) {
+        emit navigateRequested(node->getPath());
+    } else {
+        emit openFileRequested(node->getPath());
     }
 }
 
 void TreemapView::onColorModeChanged(int index) {
-    auto mode = static_cast<TreemapWidget::ColorMode>(index);
-    m_treemapWidget->setColorMode(mode);
+    m_treemapWidget->setColorMode(
+        static_cast<TreemapWidget::ColorMode>(index));
 }
 
-QString TreemapView::formatBytes(qint64 bytes) {
-    double size = bytes;
-    QStringList units = {"B", "KB", "MB", "GB", "TB"};
-    int u = 0;
-    while (size >= 1024.0 && u < units.size() - 1) {
-        size /= 1024.0;
-        u++;
+// v2.3 — right-click menu --------------------------------------------------
+void TreemapView::onCustomContextMenu(const QPoint& pos) {
+    // Hit-test from this event's own position; nodeAt() returns nullptr
+    // for empty space and for synthetic "Other" cells, which get no menu.
+    const auto node = m_treemapWidget->nodeAt(pos);
+    if (!node || node->getPath().isEmpty()) {
+        return;
     }
-    return QString::number(size, 'f', u > 0 ? 1 : 0) + " " + units[u];
+    const QString path = node->getPath();
+    // v2.3: a right press no longer selects the cell (TreemapWidget
+    // only emits nodeClicked for the left button), so select it here —
+    // the Details pane follows the menu, like the Browser menu does.
+    m_selectedNode = node;
+    emit nodeSelected(node);
+    QMenu menu(this);
+    QAction* openAction = menu.addAction(node->isDirectory() ? "Open Folder" : "Open");
+    QAction* analyseAction = menu.addAction("Analyse");
+    QAction* duplicatesAction = menu.addAction("Find Duplicates");
+    QAction* organiseAction = menu.addAction("Organise");
+    QAction* renameAction = menu.addAction("Rename");
+    menu.addSeparator();
+    QAction* deleteAction = menu.addAction("Delete");
+    QAction* chosen = menu.exec(m_treemapWidget->mapToGlobal(pos));
+    if (chosen == openAction) {
+        if (node->isDirectory()) {
+            emit navigateRequested(path);
+        } else {
+            emit openFileRequested(path);
+        }
+    } else if (chosen == analyseAction) {
+        emit itemActionRequested("analyse", path);
+    } else if (chosen == duplicatesAction) {
+        emit itemActionRequested("duplicates", path);
+    } else if (chosen == organiseAction) {
+        emit itemActionRequested("organise", path);
+    } else if (chosen == renameAction) {
+        emit itemActionRequested("rename", path);
+    } else if (chosen == deleteAction) {
+        emit itemActionRequested("delete", path);
+    }
 }

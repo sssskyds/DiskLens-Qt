@@ -1,4 +1,5 @@
-#include "FileTypeService.h"
+#include "core/services/FileTypeService.h"
+
 #include <algorithm>
 
 FileTypeService::FileTypeService(QObject* parent)
@@ -6,92 +7,116 @@ FileTypeService::FileTypeService(QObject* parent)
 {
 }
 
+const QStringList& FileTypeService::knownCategories() {
+    static const QStringList categories = {
+        "Images", "Videos", "Audio", "Documents", "Code",
+        "Archives", "Executables", "Fonts", "Data", "Other"
+    };
+    return categories;
+}
+
 QVector<CategoryStat> FileTypeService::analyzeFileTypes(std::shared_ptr<FileSystemNode> root) {
     QVector<CategoryStat> stats;
-    if (!root) return stats;
+    if (!root) {
+        return stats;
+    }
 
     QHash<QString, qint64> catSizes;
     QHash<QString, qint64> catCounts;
     QHash<QString, QHash<QString, ExtensionStat>> extDetails;
 
-    // Start aggregation
     aggregateNode(root, catSizes, catCounts, extDetails);
 
-    qint64 grandTotalSize = root->getSize();
+    // Grand total is the SUM of the categories, not root->getSize().
+    // The root size is a cached roll-up that can disagree with the
+    // categories (e.g. after a partial scan); summing the categories
+    // keeps the percentages consistent so they always total 100%.
+    qint64 grandTotalSize = 0;
+    for (auto it = catSizes.begin(); it != catSizes.end(); ++it) {
+        grandTotalSize += it.value();
+    }
 
-    // Standard Category Colors from Design Tokens
-    QHash<QString, QString> catColors = {
-        {"Images", "#00d4ff"},       // Cyan
-        {"Videos", "#8b5cf6"},       // Purple
-        {"Audio", "#ec4899"},        // Pink
-        {"Documents", "#eab308"},    // Yellow
-        {"Code", "#10b981"},         // Emerald
-        {"Archives", "#f97316"},     // Orange
-        {"Executables", "#ef4444"},  // Red
-        {"Fonts", "#14b8a6"},        // Teal
-        {"Data", "#3b82f6"},         // Blue
-        {"Other", "#64748b"}         // Slate
+    static const QHash<QString, QString> catColors = {
+        {"Images", "#00d4ff"},
+        {"Videos", "#8b5cf6"},
+        {"Audio", "#ec4899"},
+        {"Documents", "#eab308"},
+        {"Code", "#10b981"},
+        {"Archives", "#f97316"},
+        {"Executables", "#ef4444"},
+        {"Fonts", "#14b8a6"},
+        {"Data", "#3b82f6"},
+        {"Other", "#64748b"}
     };
 
-    QStringList allCategories = {
-        "Images", "Videos", "Audio", "Documents", "Code", 
-        "Archives", "Executables", "Fonts", "Data", "Other"
-    };
-
-    for (const QString& cat : allCategories) {
-        qint64 size = catSizes.value(cat, 0);
-        qint64 count = catCounts.value(cat, 0);
-
-        if (count == 0) continue; // Skip empty categories
+    for (const QString& cat : knownCategories()) {
+        const qint64 size = catSizes.value(cat, 0);
+        const qint64 count = catCounts.value(cat, 0);
+        if (count == 0) {
+            continue; // Skip empty categories.
+        }
 
         CategoryStat catStat;
         catStat.categoryName = cat;
         catStat.totalSize = size;
         catStat.fileCount = count;
         catStat.color = catColors.value(cat, "#64748b");
-        
-        if (grandTotalSize > 0) {
-            catStat.percentage = (static_cast<double>(size) / grandTotalSize) * 100.0;
-        } else {
-            catStat.percentage = 0.0;
-        }
+        catStat.percentage = (grandTotalSize > 0)
+            ? (static_cast<double>(size) / grandTotalSize) * 100.0
+            : 0.0;
 
-        // Add extensions sorted by size descending
-        auto extHash = extDetails.value(cat);
+        const auto extHash = extDetails.value(cat);
         for (const auto& val : extHash) {
             catStat.extensionDetails.push_back(val);
         }
 
-        std::sort(catStat.extensionDetails.begin(), catStat.extensionDetails.end(), 
-                  [](const ExtensionStat& a, const ExtensionStat& b) {
-                      return a.size > b.size;
-                  });
+        std::stable_sort(catStat.extensionDetails.begin(),
+                         catStat.extensionDetails.end(),
+                         [](const ExtensionStat& a, const ExtensionStat& b) {
+                             if (a.size != b.size) {
+                                 return a.size > b.size;
+                             }
+                             return a.ext < b.ext;
+                         });
 
         stats.push_back(catStat);
     }
 
-    // Sort categories by size descending
-    std::sort(stats.begin(), stats.end(), [](const CategoryStat& a, const CategoryStat& b) {
-        return a.totalSize > b.totalSize;
-    });
+    std::stable_sort(stats.begin(), stats.end(),
+                     [](const CategoryStat& a, const CategoryStat& b) {
+                         if (a.totalSize != b.totalSize) {
+                             return a.totalSize > b.totalSize;
+                         }
+                         return a.categoryName < b.categoryName;
+                     });
 
     return stats;
 }
 
-void FileTypeService::aggregateNode(std::shared_ptr<FileSystemNode> node, 
-                                   QHash<QString, qint64>& catSizes, 
-                                   QHash<QString, qint64>& catCounts,
-                                   QHash<QString, QHash<QString, ExtensionStat>>& extDetails) 
-{
-    if (!node) return;
+void FileTypeService::aggregateNode(std::shared_ptr<FileSystemNode> node,
+                                    QHash<QString, qint64>& catSizes,
+                                    QHash<QString, qint64>& catCounts,
+                                    QHash<QString, QHash<QString, ExtensionStat>>& extDetails) {
+    if (!node) {
+        return;
+    }
 
     if (!node->isDirectory()) {
+        // Unknown or empty categories fold into "Other" so no file is
+        // dropped from the totals.
         QString cat = node->getCategory();
-        if (cat.isEmpty()) {
+        if (cat.isEmpty() || !knownCategories().contains(cat)) {
             cat = "Other";
         }
-        qint64 size = node->getSize();
-        QString ext = node->getExtension();
+        const qint64 size = node->getSize();
+
+        // Normalise the extension: lower-case, leading dot stripped, so
+        // ".JPG", "jpg" and ".jpg" all land in one row. Extensionless
+        // files are reported under "no extension".
+        QString ext = node->getExtension().toLower();
+        if (ext.startsWith('.')) {
+            ext = ext.mid(1);
+        }
         if (ext.isEmpty()) {
             ext = "no extension";
         }
@@ -109,9 +134,10 @@ void FileTypeService::aggregateNode(std::shared_ptr<FileSystemNode> node,
         }
         catExts[ext].size += size;
         catExts[ext].count++;
-    } else {
-        for (const auto& child : node->getChildren()) {
-            aggregateNode(child, catSizes, catCounts, extDetails);
-        }
+        return;
+    }
+
+    for (const auto& child : node->getChildren()) {
+        aggregateNode(child, catSizes, catCounts, extDetails);
     }
 }
