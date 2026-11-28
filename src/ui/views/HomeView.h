@@ -1,0 +1,56 @@
+#ifndef HOMEVIEW_H
+#define HOMEVIEW_H
+
+#include "core/models/FileSystemNode.h"
+#include "core/services/FileTypeService.h"
+#include "ui/widgets/DonutChartWidget.h"
+#include "ui/widgets/TreemapWidget.h"
+#include <QWidget>
+#include <QLabel>
+#include <QPushButton>
+#include <memory>
+
+// "Understand Your Drive": by-type breakdown, age/freshness buckets,
+// health and clutter signals, and an embedded Space Map treemap.
+// No tools grid: tools live in the sidebar / Tools menu, reached via the
+// small "Open Tools" link, which only emits openToolsRequested().
+class HomeView : public QWidget {
+    Q_OBJECT
+public:
+    explicit HomeView(QWidget* parent = nullptr);
+    ~HomeView() override = default;
+
+    void setScanResult(std::shared_ptr<FileSystemNode> root);
+    void clear();
+
+signals:
+    void scanRequested(const QString& path);
+    void openToolsRequested();
+    void analyseFolderRequested(const QString& path);
+
+private slots:
+    void onCategoryHovered(const QString& categoryName, qint64 size, double percentage);
+    void onTreemapNodeClicked(std::shared_ptr<FileSystemNode> node);
+
+private:
+    void setupUI();
+    void refreshStats();
+    static QString formatBytes(qint64 bytes);
+    static void collectFiles(std::shared_ptr<FileSystemNode> root,
+                             QVector<std::shared_ptr<FileSystemNode>>& files,
+                             QVector<std::shared_ptr<FileSystemNode>>& folders);
+
+    FileTypeService m_fileTypeService;
+    std::shared_ptr<FileSystemNode> m_root;
+
+    DonutChartWidget* m_donut = nullptr;
+    TreemapWidget* m_treemap = nullptr;
+    QLabel* m_summaryLabel = nullptr;
+    QLabel* m_typeLabel = nullptr;
+    QLabel* m_ageLabel = nullptr;
+    QLabel* m_healthLabel = nullptr;
+    QLabel* m_hoverLabel = nullptr;
+    QPushButton* m_toolsLink = nullptr;
+};
+
+#endif // HOMEVIEW_H

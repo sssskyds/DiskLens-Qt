@@ -1,5 +1,5 @@
 <RCC>
-    <qresource prefix="/">
+    <qresource prefix="/styles">
         <file>styles/dark_theme.qss</file>
     </qresource>
 </RCC>

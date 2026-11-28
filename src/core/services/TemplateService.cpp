@@ -1,315 +1,297 @@
+// DiskLens-Qt v2 — TemplateService implementation.
+// See TemplateService.h for the storage contract and API change vs. v1.
 #include "core/services/TemplateService.h"
+#include <QSettings>
 #include <QDir>
-#include <QFile>
+#include <QSet>
+#include <QDebug>
+#include <QtGlobal>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QJsonArray>
-#include <QStandardPaths>
-#include <QDirIterator>
-#include <QDateTime>
+#include <QRegularExpression>
+
+namespace {
+constexpr const char* kSettingsKey = "organizer/templates";
+constexpr int kMaxNameLength = 128;
+constexpr int kMaxRules = 256;
+constexpr int kMaxFolderLength = 256;
+}
 
 TemplateService::TemplateService(QObject* parent) : QObject(parent) {
-    initBuiltInTemplates();
-    // Load custom templates from disk
-    QDir customDir(customTemplatesDir());
-    if (customDir.exists()) {
-        QStringList files = customDir.entryList({"*.json"}, QDir::Files);
-        for (const QString& f : files) {
-            ProjectTemplate t = loadTemplateFromJson(customDir.absoluteFilePath(f));
-            if (!t.id.isEmpty()) m_customTemplates.append(t);
-        }
-    }
+    loadFromSettings();
 }
 
-void TemplateService::initBuiltInTemplates() {
-    // ── Node.js Project ──
-    {
-        ProjectTemplate t;
-        t.id = "nodejs"; t.name = "Node.js Project"; t.description = "Standard Node.js project with package.json";
-        t.isBuiltIn = true;
-        t.entries = {
-            {"src", true, "", false},
-            {"tests", true, "", false},
-            {"docs", true, "", false},
-            {"package.json", false, "{\n  \"name\": \"{name}\",\n  \"version\": \"1.0.0\",\n  \"main\": \"src/index.js\",\n  \"scripts\": {\n    \"start\": \"node src/index.js\",\n    \"test\": \"jest\"\n  }\n}", true},
-            {"src/index.js", false, "// {name} entry point\nconsole.log('Hello from {name}!');\n", true},
-            {".gitignore", false, "node_modules/\ndist/\n.env\n", false},
-            {"README.md", false, "# {name}\n\nA Node.js project.\n", true},
-        };
-        m_builtInTemplates.append(t);
+OrganizerTemplate TemplateService::templateById(const QString& id) const {
+    for (const auto& t : m_templates) {
+        if (t.id == id) return t;
     }
-    // ── Python Package ──
-    {
-        ProjectTemplate t;
-        t.id = "python"; t.name = "Python Package"; t.description = "Python package with setup.py and tests";
-        t.isBuiltIn = true;
-        t.entries = {
-            {"{name}", true, "", true},
-            {"{name}/__init__.py", false, "\"\"\"{ name } package.\"\"\"\n__version__ = '1.0.0'\n", true},
-            {"{name}/main.py", false, "def main():\n    print('Hello from {name}!')\n\nif __name__ == '__main__':\n    main()\n", true},
-            {"tests", true, "", false},
-            {"tests/__init__.py", false, "", false},
-            {"tests/test_main.py", false, "import unittest\n\nclass TestMain(unittest.TestCase):\n    def test_placeholder(self):\n        self.assertTrue(True)\n", false},
-            {"setup.py", false, "from setuptools import setup, find_packages\n\nsetup(\n    name='{name}',\n    version='1.0.0',\n    packages=find_packages(),\n)\n", true},
-            {"requirements.txt", false, "# Add dependencies here\n", false},
-            {".gitignore", false, "__pycache__/\n*.pyc\n*.egg-info/\ndist/\nbuild/\n.venv/\n", false},
-            {"README.md", false, "# {name}\n\nA Python package.\n", true},
-        };
-        m_builtInTemplates.append(t);
-    }
-    // ── Web Frontend ──
-    {
-        ProjectTemplate t;
-        t.id = "web-frontend"; t.name = "Web Frontend"; t.description = "Basic HTML/CSS/JS frontend project";
-        t.isBuiltIn = true;
-        t.entries = {
-            {"css", true, "", false},
-            {"js", true, "", false},
-            {"images", true, "", false},
-            {"index.html", false, "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"UTF-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n  <title>{name}</title>\n  <link rel=\"stylesheet\" href=\"css/style.css\">\n</head>\n<body>\n  <h1>{name}</h1>\n  <script src=\"js/app.js\"></script>\n</body>\n</html>\n", true},
-            {"css/style.css", false, "* { margin: 0; padding: 0; box-sizing: border-box; }\nbody { font-family: sans-serif; }\n", false},
-            {"js/app.js", false, "// {name} application\nconsole.log('{name} loaded');\n", true},
-            {"README.md", false, "# {name}\n\nA web frontend project.\n", true},
-        };
-        m_builtInTemplates.append(t);
-    }
-    // ── Data Science ──
-    {
-        ProjectTemplate t;
-        t.id = "data-science"; t.name = "Data Science"; t.description = "Data science project with notebooks and data folders";
-        t.isBuiltIn = true;
-        t.entries = {
-            {"data/raw", true, "", false},
-            {"data/processed", true, "", false},
-            {"notebooks", true, "", false},
-            {"src", true, "", false},
-            {"models", true, "", false},
-            {"reports", true, "", false},
-            {"src/__init__.py", false, "", false},
-            {"src/data_loader.py", false, "# Data loading utilities for {name}\n", true},
-            {"requirements.txt", false, "numpy\npandas\nmatplotlib\nscikit-learn\njupyter\n", false},
-            {".gitignore", false, "data/raw/\n*.pyc\n__pycache__/\n.ipynb_checkpoints/\n.venv/\n", false},
-            {"README.md", false, "# {name}\n\nA data science project.\n\n## Structure\n- `data/` — Raw and processed datasets\n- `notebooks/` — Jupyter notebooks\n- `src/` — Source code\n- `models/` — Trained models\n- `reports/` — Generated reports\n", true},
-        };
-        m_builtInTemplates.append(t);
-    }
-    // ── C++ Project ──
-    {
-        ProjectTemplate t;
-        t.id = "cpp-project"; t.name = "C++ Project"; t.description = "CMake-based C++ project";
-        t.isBuiltIn = true;
-        t.entries = {
-            {"src", true, "", false},
-            {"include", true, "", false},
-            {"tests", true, "", false},
-            {"build", true, "", false},
-            {"CMakeLists.txt", false, "cmake_minimum_required(VERSION 3.16)\nproject({name} VERSION 1.0.0 LANGUAGES CXX)\nset(CMAKE_CXX_STANDARD 17)\nadd_executable({name} src/main.cpp)\n", true},
-            {"src/main.cpp", false, "#include <iostream>\n\nint main() {\n    std::cout << \"Hello from {name}!\" << std::endl;\n    return 0;\n}\n", true},
-            {".gitignore", false, "build/\n*.o\n*.exe\nCMakeCache.txt\n", false},
-            {"README.md", false, "# {name}\n\nA C++ project built with CMake.\n", true},
-        };
-        m_builtInTemplates.append(t);
-    }
-    // ── General Workspace ──
-    {
-        ProjectTemplate t;
-        t.id = "workspace"; t.name = "General Workspace"; t.description = "Clean workspace with common folders";
-        t.isBuiltIn = true;
-        t.entries = {
-            {"docs", true, "", false},
-            {"assets", true, "", false},
-            {"src", true, "", false},
-            {"output", true, "", false},
-            {"archive", true, "", false},
-            {"README.md", false, "# {name}\n\nWorkspace created on {date}.\n", true},
-        };
-        m_builtInTemplates.append(t);
-    }
-}
-
-QVector<ProjectTemplate> TemplateService::allTemplates() const {
-    QVector<ProjectTemplate> all = m_builtInTemplates;
-    all.append(m_customTemplates);
-    return all;
-}
-
-QVector<ProjectTemplate> TemplateService::builtInTemplates() const { return m_builtInTemplates; }
-QVector<ProjectTemplate> TemplateService::customTemplates() const { return m_customTemplates; }
-
-ProjectTemplate TemplateService::getTemplate(const QString& id) const {
-    for (const auto& t : m_builtInTemplates) if (t.id == id) return t;
-    for (const auto& t : m_customTemplates)  if (t.id == id) return t;
     return {};
 }
 
-QStringList TemplateService::previewTemplate(const QString& templateId, const QString& projectName) {
-    QStringList paths;
-    ProjectTemplate t = getTemplate(templateId);
-    for (const auto& entry : t.entries) {
-        QString path = expandPlaceholders(entry.relativePath, projectName);
-        if (entry.isDirectory) path += "/";
-        paths.append(path);
-    }
-    return paths;
-}
-
-bool TemplateService::createFromTemplate(const QString& templateId,
-                                          const QString& destinationDir,
-                                          const QString& projectName) {
-    ProjectTemplate t = getTemplate(templateId);
-    if (t.id.isEmpty()) {
-        emit error("Template not found: " + templateId);
+bool TemplateService::addTemplate(const OrganizerTemplate& tmpl) {
+    m_lastError.clear();
+    OrganizerTemplate clean = tmpl;
+    clean.name = sanitizeName(tmpl.name);
+    QString error;
+    if (!validateTemplate(clean, &error)) {
+        m_lastError = error;
+        emit error(m_lastError);
         return false;
     }
-
-    QString rootDir = destinationDir + "/" + projectName;
-    QDir().mkpath(rootDir);
-
-    for (const auto& entry : t.entries) {
-        QString relPath = expandPlaceholders(entry.relativePath, projectName);
-        QString fullPath = rootDir + "/" + relPath;
-
-        if (entry.isDirectory) {
-            QDir().mkpath(fullPath);
-        } else {
-            // Ensure parent directory exists
-            QFileInfo fi(fullPath);
-            QDir().mkpath(fi.absolutePath());
-
-            QFile file(fullPath);
-            if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
-                QString content = entry.isPlaceholder
-                    ? expandPlaceholders(entry.content, projectName)
-                    : entry.content;
-                file.write(content.toUtf8());
-                file.close();
-            }
-        }
+    if (hasTemplate(clean.id)) {
+        m_lastError = QString("A template with id \"%1\" already exists; refusing to overwrite.").arg(clean.id);
+        emit error(m_lastError);
+        return false;
     }
-
-    emit templateCreated(rootDir);
+    m_templates.append(clean);
+    if (!saveToSettings()) return false;
+    emit templatesChanged();
     return true;
 }
 
-ProjectTemplate TemplateService::captureFromFolder(const QString& folderPath,
-                                                     const QString& templateName,
-                                                     bool includeFileContent) {
-    ProjectTemplate t;
-    t.id = "custom-" + QString::number(QDateTime::currentMSecsSinceEpoch());
-    t.name = templateName;
-    t.description = "Captured from " + folderPath;
-    t.isBuiltIn = false;
-
-    QDir rootDir(folderPath);
-    QDirIterator it(folderPath, QDir::AllEntries | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
-    while (it.hasNext()) {
-        it.next();
-        QFileInfo fi = it.fileInfo();
-        QString relPath = rootDir.relativeFilePath(fi.absoluteFilePath());
-
-        // Skip binary files and very large files for content capture
-        if (!fi.isDir() && fi.size() > 1024 * 1024) continue; // Skip > 1MB
-
-        TemplateEntry entry;
-        entry.relativePath = relPath;
-        entry.isDirectory = fi.isDir();
-
-        if (!fi.isDir() && includeFileContent) {
-            QFile file(fi.absoluteFilePath());
-            if (file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-                entry.content = file.readAll();
-                file.close();
-            }
-        }
-
-        t.entries.append(entry);
+bool TemplateService::updateTemplate(const OrganizerTemplate& tmpl) {
+    m_lastError.clear();
+    OrganizerTemplate clean = tmpl;
+    clean.name = sanitizeName(tmpl.name);
+    QString error;
+    if (!validateTemplate(clean, &error)) {
+        m_lastError = error;
+        emit error(m_lastError);
+        return false;
     }
-
-    return t;
-}
-
-bool TemplateService::saveCustomTemplate(const ProjectTemplate& tmpl) {
-    QDir dir(customTemplatesDir());
-    dir.mkpath(".");
-    QString filePath = dir.absoluteFilePath(tmpl.id + ".json");
-    if (saveTemplateToJson(tmpl, filePath)) {
-        m_customTemplates.append(tmpl);
-        return true;
-    }
-    return false;
-}
-
-bool TemplateService::deleteCustomTemplate(const QString& id) {
-    QDir dir(customTemplatesDir());
-    QString filePath = dir.absoluteFilePath(id + ".json");
-    QFile::remove(filePath);
-    for (int i = 0; i < m_customTemplates.size(); i++) {
-        if (m_customTemplates[i].id == id) {
-            m_customTemplates.removeAt(i);
+    for (int i = 0; i < m_templates.size(); i++) {
+        if (m_templates[i].id == clean.id) {
+            m_templates[i] = clean;
+            if (!saveToSettings()) return false;
+            emit templatesChanged();
             return true;
         }
     }
+    m_lastError = QString("No template with id \"%1\" exists; update refused.").arg(clean.id);
+    emit error(m_lastError);
     return false;
 }
 
-// ─── Private Helpers ─────────────────────────────────────────────
-
-QString TemplateService::expandPlaceholders(const QString& text, const QString& projectName) {
-    QString result = text;
-    result.replace("{name}", projectName);
-    result.replace("{date}", QDateTime::currentDateTime().toString("yyyy-MM-dd"));
-    result.replace("{year}", QDateTime::currentDateTime().toString("yyyy"));
-    return result;
-}
-
-QString TemplateService::customTemplatesDir() const {
-    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/templates";
-}
-
-bool TemplateService::saveTemplateToJson(const ProjectTemplate& tmpl, const QString& filePath) {
-    QJsonObject root;
-    root["id"] = tmpl.id;
-    root["name"] = tmpl.name;
-    root["description"] = tmpl.description;
-
-    QJsonArray entries;
-    for (const auto& e : tmpl.entries) {
-        QJsonObject obj;
-        obj["path"] = e.relativePath;
-        obj["isDir"] = e.isDirectory;
-        if (!e.content.isEmpty()) obj["content"] = e.content;
-        obj["placeholder"] = e.isPlaceholder;
-        entries.append(obj);
+bool TemplateService::removeTemplate(const QString& id) {
+    m_lastError.clear();
+    if (!isValidTemplateId(id)) {
+        m_lastError = QString("Invalid template id: \"%1\"").arg(id);
+        emit error(m_lastError);
+        return false;
     }
-    root["entries"] = entries;
+    for (int i = 0; i < m_templates.size(); i++) {
+        if (m_templates[i].id == id) {
+            m_templates.removeAt(i);
+            if (!saveToSettings()) return false;
+            emit templatesChanged();
+            return true;
+        }
+    }
+    m_lastError = QString("No template with id \"%1\" exists.").arg(id);
+    emit error(m_lastError);
+    return false;
+}
 
-    QFile file(filePath);
-    if (!file.open(QIODevice::WriteOnly)) return false;
-    file.write(QJsonDocument(root).toJson());
+OrganizerTemplate TemplateService::duplicateTemplate(const QString& id) {
+    m_lastError.clear();
+    const OrganizerTemplate source = templateById(id);
+    if (source.id.isEmpty()) {
+        m_lastError = QString("No template with id \"%1\" exists.").arg(id);
+        emit error(m_lastError);
+        return {};
+    }
+    OrganizerTemplate copy = source;
+    copy.name = sanitizeName(source.name + " (copy)");
+    QString baseId = source.id + "-copy";
+    QString newId = baseId;
+    for (int n = 2; hasTemplate(newId); n++)
+        newId = QString("%1-%2").arg(baseId).arg(n);
+    copy.id = newId;
+    if (!addTemplate(copy)) return {};
+    return copy;
+}
+
+// ─── Validation ──────────────────────────────────────────────────
+
+bool TemplateService::isValidTemplateId(const QString& id) {
+    static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9_-]+$"));
+    return !id.isEmpty() && id.length() <= 128 && re.match(id).hasMatch();
+}
+
+bool TemplateService::isSafeRelativeFolder(const QString& folder) {
+    if (folder.isEmpty() || folder.length() > kMaxFolderLength) return false;
+    if (folder.contains(QChar('\0'))) return false;
+    if (QDir::isAbsolutePath(folder)) return false;
+    if (folder.startsWith("\\\\")) return false;
+    if (folder.length() >= 2 && folder[1] == QChar(':')) return false;
+    const QString cleaned = QDir::cleanPath(folder);
+    if (cleaned.isEmpty() || cleaned == "." || cleaned == "..") return false;
+    if (cleaned.startsWith("../") || cleaned.endsWith("/..")) return false;
+    for (const QString& segment : cleaned.split('/')) {
+        if (segment.isEmpty() || segment == "." || segment == "..") return false;
+    }
     return true;
 }
 
-ProjectTemplate TemplateService::loadTemplateFromJson(const QString& filePath) {
-    ProjectTemplate t;
-    QFile file(filePath);
-    if (!file.open(QIODevice::ReadOnly)) return t;
+bool TemplateService::isSafeExtension(const QString& extension) {
+    if (extension.isEmpty() || extension.length() > 32) return false;
+    // No leading dot, no separators, no "..". Letters, digits, "+" and
+    // "-" cover real extensions (jpg, c++, tar, 7z) and nothing else.
+    static const QRegularExpression re(QStringLiteral("^[A-Za-z0-9][A-Za-z0-9+\\-]*$"));
+    return re.match(extension).hasMatch();
+}
 
-    QJsonDocument doc = QJsonDocument::fromJson(file.readAll());
-    QJsonObject root = doc.object();
-
-    t.id = root["id"].toString();
-    t.name = root["name"].toString();
-    t.description = root["description"].toString();
-    t.isBuiltIn = false;
-
-    QJsonArray entries = root["entries"].toArray();
-    for (const auto& val : entries) {
-        QJsonObject obj = val.toObject();
-        TemplateEntry e;
-        e.relativePath = obj["path"].toString();
-        e.isDirectory = obj["isDir"].toBool();
-        e.content = obj["content"].toString();
-        e.isPlaceholder = obj["placeholder"].toBool();
-        t.entries.append(e);
+bool TemplateService::validateTemplate(const OrganizerTemplate& tmpl, QString* error) {
+    auto fail = [error](const QString& message) {
+        if (error) *error = message;
+        return false;
+    };
+    if (!isValidTemplateId(tmpl.id))
+        return fail(QString("Invalid template id \"%1\": use letters, digits, \"-\" and \"_\" only.").arg(tmpl.id));
+    if (tmpl.name.trimmed().isEmpty())
+        return fail("Template name must not be empty.");
+    if (tmpl.name.length() > kMaxNameLength)
+        return fail("Template name is too long (max 128 characters).");
+    if (tmpl.name.trimmed() == "." || tmpl.name.trimmed() == "..")
+        return fail("Template name must not be \".\" or \"..\".");
+    // targetFolder is optional (empty = organise directly under the
+    // source folder), but when set it must be a safe relative path.
+    if (!tmpl.targetFolder.isEmpty() && !isSafeRelativeFolder(tmpl.targetFolder))
+        return fail(QString("Target folder \"%1\" is not a safe relative folder.").arg(tmpl.targetFolder));
+    if (tmpl.rules.isEmpty())
+        return fail("Template must contain at least one extension -> folder rule.");
+    if (tmpl.rules.size() > kMaxRules)
+        return fail("Template has too many rules (max 256).");
+    QSet<QString> seenExtensions;
+    for (const auto& rule : tmpl.rules) {
+        const QString ext = rule.extension.startsWith('.')
+            ? rule.extension.mid(1) : rule.extension;
+        if (!isSafeExtension(ext))
+            return fail(QString("Invalid extension \"%1\": use an extension without a leading dot or separators.").arg(rule.extension));
+        if (!isSafeRelativeFolder(rule.folder))
+            return fail(QString("Invalid folder \"%1\" for extension \"%2\".").arg(rule.folder, rule.extension));
+        const QString key = ext.toLower();
+        if (seenExtensions.contains(key))
+            return fail(QString("Duplicate rule for extension \"%1\".").arg(ext));
+        seenExtensions.insert(key);
     }
-    return t;
+    if (error) error->clear();
+    return true;
+}
+
+QString TemplateService::sanitizeName(const QString& name) {
+    QString clean = name.trimmed();
+    for (int i = 0; i < clean.size(); i++) {
+        const QChar c = clean[i];
+        if (c < QChar(0x20) || c == '/' || c == '\\' || c == ':' || c == '*'
+            || c == '?' || c == '"' || c == '<' || c == '>' || c == '|')
+            clean[i] = '_';
+    }
+    // Collapse runs of "_" and spaces left by replacement.
+    static const QRegularExpression runs(QStringLiteral("[_ ]{2,}"));
+    clean.replace(runs, "_");
+    clean = clean.trimmed();
+    if (clean.isEmpty() || clean == "." || clean == "..") return QString();
+    if (clean.length() > kMaxNameLength) clean = clean.left(kMaxNameLength).trimmed();
+    return clean;
+}
+
+QString TemplateService::idFromName(const QString& name) {
+    QString id = sanitizeName(name).toLower();
+    id.replace('_', '-');
+    static const QRegularExpression bad(QStringLiteral("[^a-z0-9\\-]"));
+    id.remove(bad);
+    static const QRegularExpression dashes(QStringLiteral("-{2,}"));
+    id.replace(dashes, "-");
+    id = id.trimmed();
+    while (id.startsWith('-')) id.remove(0, 1);
+    while (id.endsWith('-')) id.chop(1);
+    return id;
+}
+
+// ─── Persistence (QSettings JSON, key "organizer/templates") ─────
+
+void TemplateService::loadFromSettings() {
+    m_templates.clear();
+    QSettings settings;
+    const QString json = settings.value(QString::fromLatin1(kSettingsKey)).toString();
+    if (json.isEmpty()) return;
+    // Bound the stored document: a template store has no business being
+    // megabytes of JSON.
+    if (json.size() > 1024 * 1024) {
+        qWarning("TemplateService: stored templates exceed 1 MB; ignoring.");
+        return;
+    }
+    QJsonParseError parseError;
+    const QJsonDocument doc = QJsonDocument::fromJson(json.toUtf8(), &parseError);
+    if (parseError.error != QJsonParseError::NoError || !doc.isArray()) {
+        qWarning("TemplateService: stored templates are not valid JSON; ignoring.");
+        return;
+    }
+    for (const QJsonValue& value : doc.array()) {
+        if (!value.isObject()) continue;
+        const QJsonObject obj = value.toObject();
+        OrganizerTemplate tmpl;
+        tmpl.id = obj.value("id").toString();
+        tmpl.name = obj.value("name").toString();
+        tmpl.targetFolder = obj.value("targetFolder").toString();
+        const QJsonArray rules = obj.value("rules").toArray();
+        for (const QJsonValue& ruleValue : rules) {
+            if (!ruleValue.isObject()) continue;
+            const QJsonObject ruleObj = ruleValue.toObject();
+            OrganizerTemplate::Rule rule;
+            rule.extension = ruleObj.value("extension").toString();
+            rule.folder = ruleObj.value("folder").toString();
+            tmpl.rules.append(rule);
+        }
+        // Validate on load: stored data is untrusted input, not ground
+        // truth. Invalid or duplicate entries are skipped, not trusted.
+        QString error;
+        if (!validateTemplate(tmpl, &error)) {
+            qWarning("TemplateService: skipping invalid stored template \"%s\": %s",
+                     qPrintable(tmpl.id), qPrintable(error));
+            continue;
+        }
+        if (hasTemplate(tmpl.id)) {
+            qWarning("TemplateService: skipping duplicate stored template id \"%s\".",
+                     qPrintable(tmpl.id));
+            continue;
+        }
+        // Normalise stored extensions (strip a leading dot, lower-case).
+        for (auto& rule : tmpl.rules) {
+            if (rule.extension.startsWith('.')) rule.extension.remove(0, 1);
+            rule.extension = rule.extension.toLower();
+        }
+        m_templates.append(tmpl);
+    }
+}
+
+bool TemplateService::saveToSettings() {
+    QJsonArray array;
+    for (const auto& tmpl : m_templates) {
+        QJsonObject obj;
+        obj["id"] = tmpl.id;
+        obj["name"] = tmpl.name;
+        obj["targetFolder"] = tmpl.targetFolder;
+        QJsonArray rules;
+        for (const auto& rule : tmpl.rules) {
+            QJsonObject ruleObj;
+            ruleObj["extension"] = rule.extension.toLower();
+            ruleObj["folder"] = rule.folder;
+            rules.append(ruleObj);
+        }
+        obj["rules"] = rules;
+        array.append(obj);
+    }
+    QSettings settings;
+    settings.setValue(QString::fromLatin1(kSettingsKey),
+                      QString::fromUtf8(QJsonDocument(array).toJson(QJsonDocument::Compact)));
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        m_lastError = "Could not save templates to settings.";
+        emit error(m_lastError);
+        return false;
+    }
+    return true;
 }

@@ -1,18 +1,28 @@
-#include "DonutChartWidget.h"
+#include "ui/widgets/DonutChartWidget.h"
+
 #include <QPainter>
 #include <QMouseEvent>
 #include <QPainterPath>
+#include <algorithm>
 #include <cmath>
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
 
+namespace {
+constexpr double kFullCircle = 360.0;
+
+double safeDouble(double value) {
+    return std::isfinite(value) ? value : 0.0;
+}
+} // namespace
+
 DonutChartWidget::DonutChartWidget(QWidget* parent)
     : QWidget(parent)
 {
-    setMinimumSize(250, 250);
-    setMouseTracking(true); // Crucial for hover tracking!
+    setMinimumSize(240, 240);
+    setMouseTracking(true);
 }
 
 void DonutChartWidget::setData(const QVector<CategoryStat>& data) {
@@ -35,89 +45,101 @@ void DonutChartWidget::updateSlices() {
     m_totalBytes = 0;
 
     for (const auto& cat : m_rawData) {
-        m_totalBytes += cat.totalSize;
+        if (cat.totalSize > 0 && std::isfinite(static_cast<double>(cat.totalSize))) {
+            m_totalBytes += cat.totalSize;
+        }
+    }
+    if (m_totalBytes <= 0) {
+        return;
     }
 
-    if (m_totalBytes == 0) return;
-
-    double currentAngle = 90.0; // Start at 12 o'clock (90 degrees in standard math)
-
-    for (const auto& cat : m_rawData) {
+    // Angles derived from sizes / total, never from CategoryStat::percentage.
+    double currentAngle = 90.0; // 12 o'clock in Qt's angle system
+    double consumed = 0.0;      // degrees already assigned (positive magnitude)
+    for (int i = 0; i < m_rawData.size(); ++i) {
+        const auto& cat = m_rawData[i];
+        if (cat.totalSize <= 0) {
+            continue;
+        }
         Slice slice;
         slice.name = cat.categoryName;
         slice.size = cat.totalSize;
-        slice.percentage = cat.percentage;
-        slice.color = cat.color;
+        slice.percentage = safeDouble(
+            static_cast<double>(cat.totalSize) / static_cast<double>(m_totalBytes) * 100.0);
+        slice.color = cat.color.isEmpty() ? QStringLiteral("#64748b") : cat.color;
 
-        // Angle span proportional to size
-        slice.spanAngle = -(cat.percentage * 3.6); // Negative because Qt drawPie goes clockwise
+        if (i == m_rawData.size() - 1) {
+            // Last slice closes the circle exactly: no gap, no overlap.
+            slice.spanAngle = -(kFullCircle - consumed);
+        } else {
+            double span = safeDouble(
+                static_cast<double>(cat.totalSize) / static_cast<double>(m_totalBytes)
+                * kFullCircle);
+            span = std::clamp(span, 0.0, kFullCircle - consumed);
+            slice.spanAngle = -span;
+            consumed += span;
+        }
         slice.startAngle = currentAngle;
-
+        currentAngle += slice.spanAngle;
         m_slices.push_back(slice);
-        currentAngle += slice.spanAngle; // Subtract span angle to go clockwise
     }
 }
 
-int DonutChartWidget::getSliceIndexAt(const QPoint& pos) {
-    if (m_slices.isEmpty() || m_totalBytes == 0) return -1;
-
-    double cx = width() / 2.0;
-    double cy = height() / 2.0;
-    double dx = pos.x() - cx;
-    double dy = pos.y() - cy; // Qt y coordinates grow down, so standard math is inverted
-
-    double dist = std::sqrt(dx*dx + dy*dy);
-    int outerRadius = std::min(width(), height()) / 2 - 15;
-    int innerRadius = outerRadius * 0.65;
-
-    // Check if mouse is inside the donut band
-    if (dist < innerRadius || dist > outerRadius + 8) {
+int DonutChartWidget::getSliceIndexAt(const QPoint& pos) const {
+    if (m_slices.isEmpty() || m_totalBytes <= 0) {
         return -1;
     }
 
-    // Calculate angle in degrees [0, 360) starting at 3 o'clock (0 rad) going counter-clockwise
-    // Let's convert to match Qt's startAngle coordinate system
-    double angleRad = std::atan2(-dy, dx); // Negative dy because y goes down
-    double angleDeg = angleRad * 180.0 / M_PI;
+    const double cx = width() / 2.0;
+    const double cy = height() / 2.0;
+    const double dx = pos.x() - cx;
+    const double dy = pos.y() - cy;
+    const double dist = std::sqrt(dx * dx + dy * dy);
+    const double outerRadius = std::min(width(), height()) / 2.0 - 15.0;
+    const double innerRadius = outerRadius * 0.65;
+    if (!std::isfinite(dist) || outerRadius <= 0.0
+        || dist < innerRadius || dist > outerRadius + 8.0) {
+        return -1;
+    }
+
+    // Angle in [0, 360), Qt convention: 0 = 3 o'clock, 90 = 12 o'clock.
+    double angleDeg = std::atan2(-dy, dx) * 180.0 / M_PI;
+    if (!std::isfinite(angleDeg)) {
+        return -1;
+    }
     if (angleDeg < 0.0) {
         angleDeg += 360.0;
     }
 
-    // Now convert standard math degrees to the Qt angle system
-    // In Qt: 90 is 12 o'clock, 0 is 3 o'clock, 270 is 6 o'clock, 180 is 9 o'clock.
-    // We want to see which slice this angle falls into.
     for (int i = 0; i < m_slices.size(); ++i) {
-        double start = m_slices[i].startAngle;
-        double span = m_slices[i].spanAngle;
-
-        // Since span is negative, the slice occupies [start + span, start]
-        double lowerBound = start + span;
-        double upperBound = start;
-
-        // Normalize bounds to [0, 360)
-        double normAngle = angleDeg;
-
-        // We need to handle slices crossing the 0-degree boundary
-        double normLower = lowerBound;
-        double normUpper = upperBound;
-
-        while (normLower < 0) { normLower += 360.0; normUpper += 360.0; }
-        while (normAngle < normLower) { normAngle += 360.0; }
-
-        if (normAngle >= normLower && normAngle <= normUpper) {
+        const double start = m_slices[i].startAngle;
+        const double span = m_slices[i].spanAngle; // negative (clockwise)
+        if (span == 0.0) {
+            continue; // zero-size slice is not hoverable
+        }
+        // Slice occupies [start + span, start] going clockwise.
+        double lower = start + span;
+        double upper = start;
+        double angle = angleDeg;
+        while (lower < 0.0) {
+            lower += 360.0;
+            upper += 360.0;
+        }
+        while (angle < lower) {
+            angle += 360.0;
+        }
+        if (angle >= lower && angle <= upper) {
             return i;
         }
     }
-
     return -1;
 }
 
 void DonutChartWidget::mouseMoveEvent(QMouseEvent* event) {
-    int prevHovered = m_hoveredIndex;
+    const int prevHovered = m_hoveredIndex;
     m_hoveredIndex = getSliceIndexAt(event->pos());
-
     if (m_hoveredIndex != prevHovered) {
-        update(); // Force repaint to animate
+        update();
         if (m_hoveredIndex != -1) {
             const auto& slice = m_slices[m_hoveredIndex];
             emit categoryHovered(slice.name, slice.size, slice.percentage);
@@ -135,81 +157,81 @@ void DonutChartWidget::leaveEvent(QEvent* event) {
 
 void DonutChartWidget::paintEvent(QPaintEvent* event) {
     Q_UNUSED(event);
-
     QPainter painter(this);
     painter.setRenderHint(QPainter::Antialiasing);
 
-    int size = std::min(width(), height()) - 30;
-    int cx = width() / 2;
-    int cy = height() / 2;
+    if (m_slices.isEmpty()) {
+        painter.setPen(QColor("#94a3b8"));
+        painter.drawText(rect(), Qt::AlignCenter, "Scan a drive first");
+        return;
+    }
 
-    int defaultRadius = size / 2;
-    int innerRadius = defaultRadius * 0.65;
+    const int size = std::min(width(), height()) - 30;
+    if (size <= 0) {
+        return;
+    }
+    const int cx = width() / 2;
+    const int cy = height() / 2;
+    const int defaultRadius = size / 2;
+    const int innerRadius = static_cast<int>(defaultRadius * 0.65);
 
-    // Draw slices
     for (int i = 0; i < m_slices.size(); ++i) {
         const auto& slice = m_slices[i];
-        
-        bool isHovered = (i == m_hoveredIndex);
-        int radius = isHovered ? (defaultRadius + 8) : defaultRadius; // Grows +8px when hovered!
-
-        QRectF rect(cx - radius, cy - radius, radius * 2, radius * 2);
+        if (slice.spanAngle == 0.0) {
+            continue;
+        }
+        const bool isHovered = (i == m_hoveredIndex);
+        const int radius = isHovered ? (defaultRadius + 8) : defaultRadius;
+        const QRectF rect(cx - radius, cy - radius, radius * 2, radius * 2);
 
         QPainterPath path;
         path.moveTo(cx, cy);
-        // Qt angles are specified in 1/16th of a degree
         path.arcTo(rect, slice.startAngle, slice.spanAngle);
         path.closeSubpath();
-
         painter.fillPath(path, QColor(slice.color));
     }
 
-    // Cover center with background color circle to form the "donut hole"
+    // Donut hole: use the palette background so it follows the theme.
     painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor("#060a13")); // Deep midnight blue matching QMainWindow
+    painter.setBrush(palette().window());
     painter.drawEllipse(QPointF(cx, cy), innerRadius, innerRadius);
 
-    // Draw central stats text
-    painter.setPen(QColor("#ffffff"));
-    
-    // Label "STORAGE CONSUMED"
     QFont titleFont = painter.font();
     titleFont.setPointSize(8);
     titleFont.setBold(true);
     painter.setFont(titleFont);
-    painter.setPen(QColor("#64748b"));
-    QRectF titleRect(cx - innerRadius, cy - 25, innerRadius * 2, 15);
-    painter.drawText(titleRect, Qt::AlignCenter, "TOTAL FOOTPRINT");
+    painter.setPen(QColor("#94a3b8"));
+    painter.drawText(QRectF(cx - innerRadius, cy - 25, innerRadius * 2, 15),
+                     Qt::AlignCenter, "TOTAL FOOTPRINT");
 
-    // Bytes value
     QFont valFont = painter.font();
     valFont.setPointSize(14);
     valFont.setBold(true);
     painter.setFont(valFont);
-    painter.setPen(QColor("#ffffff"));
-    
-    // Formatted byte string helper
-    double bytes = m_totalBytes;
-    QStringList units = {"B", "KB", "MB", "GB", "TB"};
-    int u = 0;
-    while (bytes >= 1024.0 && u < units.size() - 1) {
-        bytes /= 1024.0;
-        u++;
-    }
-    QString byteStr = QString::number(bytes, 'f', u > 0 ? 1 : 0) + " " + units[u];
+    painter.setPen(palette().windowText().color());
+    painter.drawText(QRectF(cx - innerRadius, cy - 5, innerRadius * 2, 25),
+                     Qt::AlignCenter, formatBytes(m_totalBytes));
 
-    QRectF valRect(cx - innerRadius, cy - 5, innerRadius * 2, 25);
-    painter.drawText(valRect, Qt::AlignCenter, byteStr);
-
-    // Show hovered category name under the footprint
     if (m_hoveredIndex != -1 && m_hoveredIndex < m_slices.size()) {
         QFont hoverFont = painter.font();
         hoverFont.setPointSize(8);
-        hoverFont.setBold(false);
         painter.setFont(hoverFont);
         painter.setPen(QColor(m_slices[m_hoveredIndex].color));
-
-        QRectF hoverRect(cx - innerRadius, cy + 20, innerRadius * 2, 15);
-        painter.drawText(hoverRect, Qt::AlignCenter, m_slices[m_hoveredIndex].name);
+        painter.drawText(QRectF(cx - innerRadius, cy + 20, innerRadius * 2, 15),
+                         Qt::AlignCenter, m_slices[m_hoveredIndex].name);
     }
+}
+
+QString DonutChartWidget::formatBytes(qint64 bytes) {
+    if (bytes < 0) {
+        bytes = 0;
+    }
+    double size = static_cast<double>(bytes);
+    const QStringList units = {"B", "KB", "MB", "GB", "TB", "PB"};
+    int u = 0;
+    while (size >= 1024.0 && u < units.size() - 1) {
+        size /= 1024.0;
+        ++u;
+    }
+    return QString::number(size, 'f', u > 0 ? 1 : 0) + " " + units[u];
 }

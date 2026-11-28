@@ -2,43 +2,42 @@
 #define TREEMAPVIEW_H
 
 #include "ui/widgets/TreemapWidget.h"
-#include "core/services/FileOperationService.h"
 #include <QWidget>
 #include <QLabel>
-#include <QPushButton>
+#include <QComboBox>
 #include <memory>
 
+// Full-page Space Map view: TreemapWidget plus a hover path bar and a
+// colour-mode selector. Selection is forwarded to the Details pane via
+// nodeSelected(); double-click navigates into folders or opens files.
+// This view performs no file operations itself.
 class TreemapView : public QWidget {
     Q_OBJECT
 public:
     explicit TreemapView(QWidget* parent = nullptr);
-    ~TreemapView() = default;
+    ~TreemapView() override = default;
 
     void setScanResult(std::shared_ptr<FileSystemNode> root);
     void clear();
+
+signals:
+    void nodeSelected(std::shared_ptr<FileSystemNode> node);
+    void navigateRequested(const QString& path);
+    void openFileRequested(const QString& path);
 
 private slots:
     void onNodeHovered(std::shared_ptr<FileSystemNode> node);
     void onNodeClicked(std::shared_ptr<FileSystemNode> node);
     void onNodeDoubleClicked(std::shared_ptr<FileSystemNode> node);
-    void onRevealClicked();
-    void onDeleteClicked();
     void onColorModeChanged(int index);
 
 private:
-    TreemapWidget* m_treemapWidget = nullptr;
-    FileOperationService m_fileOpService;
-    std::shared_ptr<FileSystemNode> m_selectedNode;
-
-    QLabel* m_hoveredPathLabel = nullptr;
-    QLabel* m_selectedNameLabel = nullptr;
-    QLabel* m_selectedSizeLabel = nullptr;
-    QLabel* m_selectedTypeLabel = nullptr;
-    QPushButton* m_revealBtn = nullptr;
-    QPushButton* m_deleteBtn = nullptr;
-
     void setupUI();
-    QString formatBytes(qint64 bytes);
+
+    TreemapWidget* m_treemapWidget = nullptr;
+    QLabel* m_hoveredPathLabel = nullptr;
+    QComboBox* m_modeCombo = nullptr;
+    std::shared_ptr<FileSystemNode> m_selectedNode;
 };
 
 #endif // TREEMAPVIEW_H
