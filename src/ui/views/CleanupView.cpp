@@ -4,6 +4,7 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QMenu>
 #include <QMessageBox>
 #include <QDateTime>
 
@@ -73,9 +74,16 @@ void CleanupView::setupUI() {
     m_tree->setHeaderLabels({"Item", "Size", "Why this group"});
     m_tree->header()->setStretchLastSection(true);
     m_tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
+    // v2.3: Size sizes to its contents; Item and "Why this group" share
+    // the rest (the old code stretched only column 0 and the last one).
+    m_tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     m_tree->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_tree->setEditTriggers(QAbstractItemView::NoEditTriggers);
     m_tree->setAlternatingRowColors(true);
+    // v2.3: right-click menu — the tree had none at all.
+    m_tree->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_tree, &QTreeWidget::customContextMenuRequested,
+            this, &CleanupView::onCustomContextMenu);
     main->addWidget(m_tree, 1);
 
     m_reclaimableLabel = new QLabel("Reclaimable: 0 B");
@@ -321,4 +329,79 @@ QString CleanupView::formatBytes(qint64 bytes) {
     if (bytes >= 1048576LL)    return QString::number(bytes / 1048576.0, 'f', 2) + " MB";
     if (bytes >= 1024LL)       return QString::number(bytes / 1024.0, 'f', 1) + " KB";
     return QString::number(bytes) + " B";
+}
+
+// v2.3 — right-click menu --------------------------------------------------
+void CleanupView::onCustomContextMenu(const QPoint& pos) {
+    // The row under the cursor, never a stale selection. Group headers
+    // (no parent) and empty space get the global menu below.
+    QTreeWidgetItem* item = m_tree->itemAt(pos);
+    QMenu menu(this);
+    if (item && item->parent()) {
+        const QString path = item->data(0, Qt::UserRole).toString();
+        m_tree->setCurrentItem(item);
+        QAction* openAction = menu.addAction("Open");
+        QAction* analyseAction = menu.addAction("Analyse");
+        QAction* duplicatesAction = menu.addAction("Find Duplicates");
+        QAction* organiseAction = menu.addAction("Organise");
+        // Archive rows are shown for awareness and are not actionable:
+        // they can be inspected, but not renamed or deleted from here.
+        const bool actionable = (item->flags() & Qt::ItemIsUserCheckable);
+        QAction* renameAction = menu.addAction("Rename");
+        QAction* deleteAction = menu.addAction("Delete");
+        if (!actionable) {
+            renameAction->setEnabled(false);
+            deleteAction->setEnabled(false);
+        }
+        menu.addSeparator();
+        QAction* trashCheckedAction = menu.addAction("Move Checked to Recycle Bin");
+        QAction* deleteCheckedAction = menu.addAction("Delete Checked Permanently");
+        const bool hasChecked = !checkedActionablePaths().isEmpty();
+        trashCheckedAction->setEnabled(hasChecked);
+        deleteCheckedAction->setEnabled(hasChecked);
+        menu.addSeparator();
+        QAction* selectAllAction = menu.addAction("Select All");
+        QAction* selectNoneAction = menu.addAction("Select None");
+        QAction* chosen = menu.exec(m_tree->viewport()->mapToGlobal(pos));
+        if (chosen == openAction) {
+            if (!path.isEmpty()) emit openFileRequested(path);
+        } else if (chosen == analyseAction) {
+            emit itemActionRequested("analyse", path);
+        } else if (chosen == duplicatesAction) {
+            emit itemActionRequested("duplicates", path);
+        } else if (chosen == organiseAction) {
+            emit itemActionRequested("organise", path);
+        } else if (chosen == renameAction) {
+            emit itemActionRequested("rename", path);
+        } else if (chosen == deleteAction) {
+            emit itemActionRequested("delete", path);
+        } else if (chosen == trashCheckedAction) {
+            onMoveToTrashClicked();
+        } else if (chosen == deleteCheckedAction) {
+            onDeleteClicked();
+        } else if (chosen == selectAllAction) {
+            setGroupChecked(SafetyGroup::Safe, true);
+            setGroupChecked(SafetyGroup::Review, true);
+        } else if (chosen == selectNoneAction) {
+            setGroupChecked(SafetyGroup::Safe, false);
+            setGroupChecked(SafetyGroup::Review, false);
+        }
+        return;
+    }
+    // Empty space / group header: Select All / None and Refresh
+    // (re-classify from the current scan root; a safe no-op with no scan).
+    QAction* selectAllAction = menu.addAction("Select All");
+    QAction* selectNoneAction = menu.addAction("Select None");
+    menu.addSeparator();
+    QAction* refreshAction = menu.addAction("Refresh");
+    QAction* chosen = menu.exec(m_tree->viewport()->mapToGlobal(pos));
+    if (chosen == selectAllAction) {
+        setGroupChecked(SafetyGroup::Safe, true);
+        setGroupChecked(SafetyGroup::Review, true);
+    } else if (chosen == selectNoneAction) {
+        setGroupChecked(SafetyGroup::Safe, false);
+        setGroupChecked(SafetyGroup::Review, false);
+    } else if (chosen == refreshAction) {
+        setScanResult(m_rootNode);
+    }
 }

@@ -22,6 +22,7 @@
 #include <QTableView>
 #include <QStandardItemModel>
 #include <QProgressBar>
+#include <QStringList>
 #include <memory>
 
 class OldFilesView : public QWidget {
@@ -44,6 +45,14 @@ signals:
     void openFileRequested(const QString& path);
     void deleteFileRequested(const QString& path);
     void backRequested();
+    // v2.3: right-click menu — same actions as the Browser menu, routed
+    // to MainWindow::onBrowserItemAction like the Browser's.
+    void itemActionRequested(const QString& action, const QString& path);
+    // v2.3: batch (tick-and-select) — the checked rows. The parent
+    // confirms ONCE for the whole batch (DeleteDialog::askBatch) and
+    // runs the guarded FileOperationService per path.
+    void batchTrashRequested(const QStringList& paths);
+    void batchDeleteRequested(const QStringList& paths);
 
 private slots:
     void onCancelClicked();
@@ -54,11 +63,22 @@ private slots:
     void onOpenClicked();
     void onDeleteClicked();
     void onRowDoubleClicked(const QModelIndex& index);
+    void onCustomContextMenu(const QPoint& pos);
+    void onSelectAllClicked();
+    void onSelectNoneClicked();
+    void onBatchTrashClicked();
+    void onBatchDeleteClicked();
+    void onCheckStateChanged(QStandardItem* item);
 
 private:
     void setupUI();
     void appendResult(std::shared_ptr<FileSystemNode> node);
     QString selectedPath() const;
+    // v2.3 batch helpers: paths / bytes of the checked rows (column 0
+    // is the checkable Name column; Size is column 1).
+    QStringList checkedPaths() const;
+    qint64 checkedBytes() const;
+    void updateBatchState();
     static QString formatBytes(qint64 bytes);
 
     std::shared_ptr<FileSystemNode> m_rootNode;
@@ -67,11 +87,14 @@ private:
     QTableView* m_tableView = nullptr;
     QStandardItemModel* m_model = nullptr;
     QLabel* m_statusLabel = nullptr;
+    QLabel* m_checkedLabel = nullptr;
     QProgressBar* m_progressBar = nullptr;
     QPushButton* m_findBtn = nullptr;
     QPushButton* m_cancelBtn = nullptr;
     QPushButton* m_openBtn = nullptr;
     QPushButton* m_deleteBtn = nullptr;
+    QPushButton* m_trashSelectedBtn = nullptr;
+    QPushButton* m_deleteSelectedBtn = nullptr;
     qint64 m_matchCount = 0;
     qint64 m_matchBytes = 0;
 };

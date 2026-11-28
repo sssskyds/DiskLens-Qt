@@ -25,6 +25,7 @@
 #include <QDialog>
 #include <QPushButton>
 #include <QLabel>
+#include <QStringList>
 
 enum class DeleteAction {
     Cancelled,
@@ -59,6 +60,17 @@ public:
 
     // Convenience: shows the dialog and returns the chosen action.
     static DeleteAction ask(QWidget* parent, const QString& filePath);
+
+    // v2.3 — batch confirmation: ONE dialog for a whole batch of paths.
+    // `action` is the action the user asked for (Trash or Permanent);
+    // the dialog confirms exactly that action for every path and
+    // returns it, or Cancelled. Cancel is the default button (Enter /
+    // Escape both cancel), so a batch can never be confirmed by an
+    // accidental keypress; Trash is the safe default batch action —
+    // the permanent path is only reached by deliberately choosing
+    // "Delete Selected" and then the red confirm button.
+    static DeleteAction askBatch(QWidget* parent, const QStringList& paths,
+                                 qint64 totalBytes, DeleteAction action);
 
 private:
     void chooseAction(DeleteAction action);

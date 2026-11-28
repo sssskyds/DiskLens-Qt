@@ -6,6 +6,7 @@
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QMessageBox>
+#include <QScrollArea>
 #include <QInputDialog>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -35,7 +36,22 @@ void OrganizerView::clear() {
 }
 
 void OrganizerView::setupUI() {
-    QVBoxLayout* main = new QVBoxLayout(this);
+    // v2.3: the page scrolls instead of clipping at short heights —
+    // same QScrollArea pattern as HomeView. The template / rules /
+    // options groups keep their sizes; the preview table keeps its
+    // stretch and its own internal scrollbar, and the page scroll only
+    // engages when the groups together are taller than the page.
+    auto outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    auto scroll = new QScrollArea(this);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    outer->addWidget(scroll);
+    auto content = new QWidget(scroll);
+    scroll->setWidget(content);
+    QVBoxLayout* main = new QVBoxLayout(content);
     main->setContentsMargins(16, 16, 16, 16);
 
     QLabel* title = new QLabel("Auto-Organise");

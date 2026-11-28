@@ -12,6 +12,7 @@
 #include "ui/views/CleanupView.h"
 #include "ui/views/OrganizerView.h"
 #include "ui/widgets/DetailsPane.h"
+#include "ui/dialogs/DeleteDialog.h"
 #include "core/services/ScanService.h"
 #include "core/services/VolumeService.h"
 #include "core/services/FileOperationService.h"
@@ -81,6 +82,10 @@ private slots:
     void onToolRequested(const QString& toolId);
     void onCleanupTrashRequested(const QStringList& paths);
     void onCleanupDeleteRequested(const QStringList& paths);
+    // v2.3 batch delete: one confirmation for the whole batch, via
+    // performBatchDelete() (guarded FileOperationService, summary after).
+    void onBatchTrashRequested(const QStringList& paths);
+    void onBatchDeleteRequested(const QStringList& paths);
 
 private:
     void setupUI();
@@ -94,6 +99,12 @@ private:
     // Shows DeleteDialog for one path and performs the chosen action
     // via the guarded FileOperationService (never direct remove).
     void performDelete(const QString& path);
+    // v2.3: one DeleteDialog::askBatch() confirmation for the whole
+    // batch, then the guarded service per path, then a summary
+    // ("Moved N files to Recycle Bin, M failed"). Never one dialog
+    // per file. `action` is the requested batch action (Trash or
+    // Permanent); Trash stays the safe default batch action.
+    void performBatchDelete(const QStringList& paths, DeleteAction action);
     void saveWindowState();
     void restoreWindowState();
     static QString formatBytes(qint64 bytes);
@@ -141,6 +152,11 @@ private:
 
     QString m_lastScanRoot;
     QString m_currentPath;
+    // v2.3: total bytes of the volume the current scan runs on (from
+    // VolumeService in startScan(); 0 = unknown, e.g. a network path
+    // with no matching volume — the progress bar stays indeterminate).
+    // The determinate bar shows bytesScanned / m_scanTotalBytes.
+    qint64 m_scanTotalBytes = 0;
 };
 
 #endif // MAINWINDOW_H

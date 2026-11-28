@@ -3,6 +3,7 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
+#include <QMenu>
 #include <QScrollArea>
 #include <QGroupBox>
 #include <QDateTime>
@@ -94,6 +95,13 @@ void HomeView::setupUI() {
         m_hoverLabel->setText(node ? node->getPath()
                                   : QStringLiteral("Select a block to see its path."));
     });
+    // v2.3: right-click menu on the embedded treemap — it had none.
+    // (The donut gets no menu: no file or folder is ever under the
+    // cursor there, only a category aggregate; hovering already shows
+    // the category in the type label.)
+    m_treemap->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_treemap, &TreemapWidget::customContextMenuRequested,
+            this, &HomeView::onTreemapContextMenu);
     mapLayout->addWidget(m_treemap, 1);
     layout->addWidget(mapBox, 1);
 
@@ -264,6 +272,44 @@ void HomeView::onTreemapNodeClicked(std::shared_ptr<FileSystemNode> node) {
     m_hoverLabel->setText(node->getPath());
     if (node->isDirectory()) {
         emit analyseFolderRequested(node->getPath());
+    }
+}
+
+// v2.3 — right-click menu on the embedded treemap --------------------------
+void HomeView::onTreemapContextMenu(const QPoint& pos) {
+    // Hit-test from this event's own position; nodeAt() returns nullptr
+    // for empty space and for synthetic "Other" cells, which get no menu.
+    const auto node = m_treemap->nodeAt(pos);
+    if (!node || node->getPath().isEmpty()) {
+        return;
+    }
+    const QString path = node->getPath();
+    m_hoverLabel->setText(path);
+    QMenu menu(this);
+    QAction* openAction = menu.addAction(node->isDirectory() ? "Open Folder" : "Open");
+    QAction* analyseAction = menu.addAction("Analyse");
+    QAction* duplicatesAction = menu.addAction("Find Duplicates");
+    QAction* organiseAction = menu.addAction("Organise");
+    QAction* renameAction = menu.addAction("Rename");
+    menu.addSeparator();
+    QAction* deleteAction = menu.addAction("Delete");
+    QAction* chosen = menu.exec(m_treemap->mapToGlobal(pos));
+    if (chosen == openAction) {
+        if (node->isDirectory()) {
+            emit navigateRequested(path);
+        } else {
+            emit openFileRequested(path);
+        }
+    } else if (chosen == analyseAction) {
+        emit itemActionRequested("analyse", path);
+    } else if (chosen == duplicatesAction) {
+        emit itemActionRequested("duplicates", path);
+    } else if (chosen == organiseAction) {
+        emit itemActionRequested("organise", path);
+    } else if (chosen == renameAction) {
+        emit itemActionRequested("rename", path);
+    } else if (chosen == deleteAction) {
+        emit itemActionRequested("delete", path);
     }
 }
 

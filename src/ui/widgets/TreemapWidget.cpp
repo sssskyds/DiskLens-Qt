@@ -344,6 +344,20 @@ int TreemapWidget::hitTest(const QPoint& pos) const {
     return -1;
 }
 
+std::shared_ptr<FileSystemNode> TreemapWidget::nodeAt(const QPoint& pos) const {
+    const int index = hitTest(pos);
+    if (index < 0 || index >= m_layoutNodes.size()) {
+        return nullptr;
+    }
+    // Synthetic "Other (N items)" cells aggregate pruned children and
+    // carry their parent's path — they are not a real file or folder,
+    // so no file action may ever target them.
+    if (m_layoutNodes[index].syntheticOther) {
+        return nullptr;
+    }
+    return m_layoutNodes[index].node;
+}
+
 QString TreemapWidget::tooltipFor(const std::shared_ptr<FileSystemNode>& node) const {
     if (!node) {
         return QString();
@@ -383,6 +397,13 @@ void TreemapWidget::leaveEvent(QEvent* event) {
 }
 
 void TreemapWidget::mousePressEvent(QMouseEvent* event) {
+    // v2.3: left button only. A right press must not act — it opens
+    // the context menu, and in HomeView a click on a directory fires
+    // analyseFolderRequested (the folder picker), which a right-click
+    // must never pop up. The menu hit-tests the position itself.
+    if (event->button() != Qt::LeftButton) {
+        return;
+    }
     // Hit-test from this event's own position, never from m_hoveredIndex.
     const int index = hitTest(event->pos());
     if (index != -1) {
@@ -393,6 +414,10 @@ void TreemapWidget::mousePressEvent(QMouseEvent* event) {
 }
 
 void TreemapWidget::mouseDoubleClickEvent(QMouseEvent* event) {
+    // v2.3: left button only, same reason as mousePressEvent.
+    if (event->button() != Qt::LeftButton) {
+        return;
+    }
     const int index = hitTest(event->pos());
     if (index != -1) {
         emit nodeDoubleClicked(m_layoutNodes[index].node);

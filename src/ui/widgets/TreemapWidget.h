@@ -29,6 +29,12 @@ public:
     void setColorMode(ColorMode mode);
     void clear();
 
+    // v2.3: the node whose cell contains pos, for the right-click menu.
+    // Returns nullptr for empty space AND for synthetic "Other (N
+    // items)" cells — those aggregate pruned children and carry their
+    // parent's path, so no file action may ever target them.
+    std::shared_ptr<FileSystemNode> nodeAt(const QPoint& pos) const;
+
 signals:
     void nodeHovered(std::shared_ptr<FileSystemNode> node);
     void nodeClicked(std::shared_ptr<FileSystemNode> node);

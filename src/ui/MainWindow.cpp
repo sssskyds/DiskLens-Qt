@@ -28,7 +28,9 @@
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QStyle>
+#include <QTimer>
 #include <QToolBar>
+#include <QLocale>
 #include <QGuiApplication>
 #include <algorithm>
 
@@ -124,13 +126,34 @@ void MainWindow::setupUI() {
     m_sidebar = new QWidget(this);
     m_sidebar->setObjectName("sidebarFrame");
     m_sidebar->setMinimumWidth(kSidebarMinWidth);
-    auto sidebarLayout = new QVBoxLayout(m_sidebar);
+    auto sidebarOuter = new QVBoxLayout(m_sidebar);
+    sidebarOuter->setContentsMargins(0, 0, 0, 0);
+    sidebarOuter->setSpacing(0);
+    // v2.3: the whole sidebar scrolls (vertical only). The drives list
+    // already had its own scroll area, but Quick Access / Tools are a
+    // fixed button stack — at short window heights they clipped with
+    // no way to reach them. This outer scroll only engages when the
+    // sidebar content is taller than the window; the drives area still
+    // scrolls independently inside it.
+    auto sidebarScroll = new QScrollArea(this);
+    sidebarScroll->setWidgetResizable(true);
+    sidebarScroll->setFrameShape(QFrame::NoFrame);
+    sidebarScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    sidebarScroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    sidebarOuter->addWidget(sidebarScroll);
+    auto sidebarContent = new QWidget(sidebarScroll);
+    auto sidebarLayout = new QVBoxLayout(sidebarContent);
     sidebarLayout->setContentsMargins(12, 16, 12, 16);
     sidebarLayout->setSpacing(8);
 
     auto logoLabel = new QLabel("DISKLENS", this);
     logoLabel->setObjectName("logoLabel");
     logoLabel->setAlignment(Qt::AlignCenter);
+    // v2.3: hard minimum height — the 20 px bold label was clipped at
+    // the top in the v2.2 screenshot (its height collapsed below the
+    // font line height + 15 px QSS padding, ~57 px).
+    logoLabel->setMinimumHeight(58);
+    logoLabel->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     sidebarLayout->addWidget(logoLabel);
     auto subLogo = new QLabel("STORAGE ANALYZER", this);
     subLogo->setAlignment(Qt::AlignCenter);
@@ -145,6 +168,7 @@ void MainWindow::setupUI() {
     drivesScroll->setWidgetResizable(true);
     drivesScroll->setFrameShape(QFrame::NoFrame);
     auto drivesContainer = new QWidget(drivesScroll);
+    drivesContainer->setObjectName("drivesContainer"); // v2.3: dark QSS rule
     m_drivesLayout = new QVBoxLayout(drivesContainer);
     m_drivesLayout->setContentsMargins(0, 0, 0, 0);
     m_drivesLayout->setSpacing(8);
@@ -207,6 +231,7 @@ void MainWindow::setupUI() {
     footerLabel->setAlignment(Qt::AlignCenter);
     footerLabel->setProperty("class", "muted-text");
     sidebarLayout->addWidget(footerLabel);
+    sidebarScroll->setWidget(sidebarContent);
     m_splitter->addWidget(m_sidebar);
 
     // ---- Centre: toolbar + stacked views ----
@@ -238,6 +263,9 @@ void MainWindow::setupUI() {
     toolbar->addSeparator();
 
     m_breadcrumbBar = new QWidget(this);
+    // v2.3: the breadcrumb takes the slack so the toolbar fits a narrow
+    // window instead of pushing the search box and Scan button out.
+    m_breadcrumbBar->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     m_breadcrumbLayout = new QHBoxLayout(m_breadcrumbBar);
     m_breadcrumbLayout->setContentsMargins(0, 0, 0, 0);
     m_breadcrumbLayout->setSpacing(0);
@@ -248,6 +276,7 @@ void MainWindow::setupUI() {
     m_globalSearch->setPlaceholderText("Search in this folder...");
     m_globalSearch->setClearButtonEnabled(true);
     m_globalSearch->setMinimumWidth(140);
+    m_globalSearch->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     connect(m_globalSearch, &QLineEdit::textChanged,
             this, &MainWindow::onGlobalSearchChanged);
     toolbar->addWidget(m_globalSearch);
@@ -284,6 +313,10 @@ void MainWindow::setupUI() {
     toolbar->addWidget(new QLabel("Depth:", this));
     m_depthSpinBox = new QSpinBox(this);
     m_depthSpinBox->setRange(1, 50);
+    // v2.3: minimum width fits "50" + the 16 px up/down buttons from
+    // the QSS. In v2.2 it had no minimum width and showed "(" instead
+    // of "20" — the spinbox was squeezed narrower than its content.
+    m_depthSpinBox->setMinimumWidth(64);
     m_depthSpinBox->setValue(SettingsManager::instance().defaultScanDepth());
     m_depthSpinBox->setToolTip("Scan depth in folder levels (1-50). "
                                "Deeper = more complete sizes, slower scan. "
@@ -321,6 +354,13 @@ void MainWindow::setupUI() {
     });
     connect(m_homeView, &HomeView::analyseFolderRequested,
             this, &MainWindow::onHomeAnalyseFolder);
+    // v2.3: Home treemap right-click menu actions.
+    connect(m_homeView, &HomeView::openFileRequested,
+            this, &MainWindow::onOpenFileRequested);
+    connect(m_homeView, &HomeView::navigateRequested,
+            this, &MainWindow::onNavigateRequested);
+    connect(m_homeView, &HomeView::itemActionRequested,
+            this, &MainWindow::onBrowserItemAction);
     m_stackedWidget->addWidget(m_homeView);
 
     m_browserView = new BrowserView(this);
@@ -345,6 +385,9 @@ void MainWindow::setupUI() {
             this, &MainWindow::onNavigateRequested);
     connect(m_treemapView, &TreemapView::openFileRequested,
             this, &MainWindow::onOpenFileRequested);
+    // v2.3: treemap right-click menu actions.
+    connect(m_treemapView, &TreemapView::itemActionRequested,
+            this, &MainWindow::onBrowserItemAction);
     m_stackedWidget->addWidget(m_treemapView);
 
     // Centre pages 3-5: Tools, Cleanup, Organiser (template editor).
@@ -358,6 +401,11 @@ void MainWindow::setupUI() {
             this, &MainWindow::onCleanupTrashRequested);
     connect(m_cleanupView, &CleanupView::deletePermanentlyRequested,
             this, &MainWindow::onCleanupDeleteRequested);
+    // v2.3: Cleanup tree right-click menu actions.
+    connect(m_cleanupView, &CleanupView::openFileRequested,
+            this, &MainWindow::onOpenFileRequested);
+    connect(m_cleanupView, &CleanupView::itemActionRequested,
+            this, &MainWindow::onBrowserItemAction);
     m_stackedWidget->addWidget(m_cleanupView);
 
     m_organizerView = new OrganizerView(this);
@@ -372,6 +420,13 @@ void MainWindow::setupUI() {
             this, &MainWindow::onOpenFileRequested);
     connect(m_largeFilesView, &LargeFilesView::deleteFileRequested,
             this, &MainWindow::performDelete);
+    // v2.3: right-click menu actions + batch (tick-and-select) actions.
+    connect(m_largeFilesView, &LargeFilesView::itemActionRequested,
+            this, &MainWindow::onBrowserItemAction);
+    connect(m_largeFilesView, &LargeFilesView::batchTrashRequested,
+            this, &MainWindow::onBatchTrashRequested);
+    connect(m_largeFilesView, &LargeFilesView::batchDeleteRequested,
+            this, &MainWindow::onBatchDeleteRequested);
     connect(m_largeFilesView, &LargeFilesView::backRequested, this, [this] {
         showTool("tools");
     });
@@ -382,6 +437,13 @@ void MainWindow::setupUI() {
             this, &MainWindow::onOpenFileRequested);
     connect(m_duplicatesView, &DuplicatesView::deleteFileRequested,
             this, &MainWindow::performDelete);
+    // v2.3: right-click menu actions + batch (tick-and-select) actions.
+    connect(m_duplicatesView, &DuplicatesView::itemActionRequested,
+            this, &MainWindow::onBrowserItemAction);
+    connect(m_duplicatesView, &DuplicatesView::batchTrashRequested,
+            this, &MainWindow::onBatchTrashRequested);
+    connect(m_duplicatesView, &DuplicatesView::batchDeleteRequested,
+            this, &MainWindow::onBatchDeleteRequested);
     connect(m_duplicatesView, &DuplicatesView::backRequested, this, [this] {
         showTool("tools");
     });
@@ -392,6 +454,13 @@ void MainWindow::setupUI() {
             this, &MainWindow::onOpenFileRequested);
     connect(m_advancedSearchView, &AdvancedSearchView::deleteFileRequested,
             this, &MainWindow::performDelete);
+    // v2.3: right-click menu actions + batch (tick-and-select) actions.
+    connect(m_advancedSearchView, &AdvancedSearchView::itemActionRequested,
+            this, &MainWindow::onBrowserItemAction);
+    connect(m_advancedSearchView, &AdvancedSearchView::batchTrashRequested,
+            this, &MainWindow::onBatchTrashRequested);
+    connect(m_advancedSearchView, &AdvancedSearchView::batchDeleteRequested,
+            this, &MainWindow::onBatchDeleteRequested);
     connect(m_advancedSearchView, &AdvancedSearchView::backRequested, this, [this] {
         showTool("tools");
     });
@@ -402,6 +471,13 @@ void MainWindow::setupUI() {
             this, &MainWindow::onOpenFileRequested);
     connect(m_oldFilesView, &OldFilesView::deleteFileRequested,
             this, &MainWindow::performDelete);
+    // v2.3: right-click menu actions + batch (tick-and-select) actions.
+    connect(m_oldFilesView, &OldFilesView::itemActionRequested,
+            this, &MainWindow::onBrowserItemAction);
+    connect(m_oldFilesView, &OldFilesView::batchTrashRequested,
+            this, &MainWindow::onBatchTrashRequested);
+    connect(m_oldFilesView, &OldFilesView::batchDeleteRequested,
+            this, &MainWindow::onBatchDeleteRequested);
     connect(m_oldFilesView, &OldFilesView::backRequested, this, [this] {
         showTool("tools");
     });
@@ -417,6 +493,7 @@ void MainWindow::setupUI() {
 
     // ---- Right: Details pane ----
     m_detailsPane = new DetailsPane(this);
+    m_detailsPane->setObjectName("detailsPane"); // v2.3: dark QSS rule
     m_detailsPane->setMinimumWidth(kDetailsMinWidth);
     connect(m_detailsPane, &DetailsPane::actionRequested,
             this, &MainWindow::onDetailsAction);
@@ -433,11 +510,16 @@ void MainWindow::setupUI() {
     // Status bar: non-modal scan progress + scan-finished messages.
     m_scanStatusLabel = new QLabel("Ready", this);
     statusBar()->addWidget(m_scanStatusLabel, 1);
+    // v2.3: determinate during a scan (range 0..1000, see startScan /
+    // onScanProgress), wide enough to read the amount text, stretched
+    // in the status bar. No maximum width — the old 220 px cap clipped
+    // the text.
     m_scanProgressBar = new QProgressBar(this);
     m_scanProgressBar->setRange(0, 0);
+    m_scanProgressBar->setTextVisible(false);
     m_scanProgressBar->setVisible(false);
-    m_scanProgressBar->setMaximumWidth(220);
-    statusBar()->addPermanentWidget(m_scanProgressBar);
+    m_scanProgressBar->setMinimumWidth(300);
+    statusBar()->addPermanentWidget(m_scanProgressBar, 1);
 
     setCentrePage(0);
     rebuildBreadcrumb(QString());
@@ -846,8 +928,41 @@ void MainWindow::startScan(const QString& path) {
         m_hiddenCheckBox->setEnabled(false);
     }
     m_scanStatusLabel->setText(QString("Scanning %1... (depth %2)").arg(path).arg(depth));
+    // v2.3: determinate progress — the drive total for this scan root,
+    // from VolumeService (longest matching mount wins, so a subfolder
+    // scan still gets its drive's total). 0 = no volume matched (e.g.
+    // a network path): the bar stays indeterminate, as before.
+    m_scanTotalBytes = 0;
+    {
+        const QString cleanRoot = QDir::cleanPath(path);
+        qint64 bestLen = -1;
+        for (const VolumeInfo& vol : m_volumeService.getMountedVolumes()) {
+            if (!vol.isReady || vol.totalBytes <= 0) {
+                continue;
+            }
+            const QString vpath = QDir::cleanPath(vol.path);
+            QString prefix = vpath;
+            if (!prefix.endsWith('/')) {
+                prefix += '/';
+            }
+            if ((cleanRoot == vpath || cleanRoot.startsWith(prefix))
+                && vpath.length() > bestLen) {
+                bestLen = vpath.length();
+                m_scanTotalBytes = vol.totalBytes;
+            }
+        }
+    }
     m_scanProgressBar->setVisible(true);
-    m_scanProgressBar->setRange(0, 0);
+    if (m_scanTotalBytes > 0) {
+        m_scanProgressBar->setRange(0, 1000);
+        m_scanProgressBar->setValue(0);
+        m_scanProgressBar->setTextVisible(true);
+        m_scanProgressBar->setFormat(
+            QString("0 of %1 (0.0%) • 0 files").arg(formatBytes(m_scanTotalBytes)));
+    } else {
+        m_scanProgressBar->setRange(0, 0);
+        m_scanProgressBar->setTextVisible(false);
+    }
     if (isNetwork) {
         statusBar()->showMessage("Network drive detected — reduced-depth scan.", 5000);
     }
@@ -867,10 +982,24 @@ void MainWindow::onScanProgress(const QString& currentPath, qint64 filesScanned,
                                    .arg(snippet)
                                    .arg(filesScanned)
                                    .arg(formatBytes(bytesScanned)));
+    // v2.3: the bar shows the amount scanned against the drive total.
+    // bytesScanned counts only files reached so far, so the fraction is
+    // a lower bound on drive usage, not a share of the scan — that is
+    // what the text says ("X of Y").
+    if (m_scanTotalBytes > 0) {
+        const double fraction = std::clamp(
+            static_cast<double>(bytesScanned) / static_cast<double>(m_scanTotalBytes),
+            0.0, 1.0);
+        m_scanProgressBar->setValue(static_cast<int>(fraction * 1000.0));
+        m_scanProgressBar->setFormat(
+            QString("%1 of %2 (%3%) • %4 files")
+                .arg(formatBytes(bytesScanned), formatBytes(m_scanTotalBytes),
+                     QString::number(fraction * 100.0, 'f', 1),
+                     QLocale().toString(filesScanned)));
+    }
 }
 
 void MainWindow::onScanCompleted(bool success) {
-    m_scanProgressBar->setVisible(false);
     if (m_depthSpinBox) {
         m_depthSpinBox->setEnabled(true);
     }
@@ -878,12 +1007,14 @@ void MainWindow::onScanCompleted(bool success) {
         m_hiddenCheckBox->setEnabled(true);
     }
     if (!success) {
+        m_scanProgressBar->setVisible(false);
         m_scanStatusLabel->setText("Scan interrupted or failed.");
         statusBar()->showMessage("Scan interrupted or failed.", 8000);
         return;
     }
     auto result = m_scanService.getScanResult();
     if (!result) {
+        m_scanProgressBar->setVisible(false);
         m_scanStatusLabel->setText("Scan finished with no result.");
         statusBar()->showMessage("Scan finished with no result.", 8000);
         return;
@@ -923,6 +1054,27 @@ void MainWindow::onScanCompleted(bool success) {
     m_scanStatusLabel->setText(finished);
     statusBar()->showMessage(skipped > 0 ? "Scan finished (partial — see status bar)."
                                          : "Scan finished.", 8000);
+    // v2.3: leave the bar full with the finished totals for a few
+    // seconds before hiding it, so the result stays visible. The
+    // single-shot checks isScanning() so a new scan started inside
+    // those 5 s is never hidden mid-scan. The bar shows the short form
+    // (the status label above carries the full text incl. the partial
+    // warning, which is too long for the bar).
+    const QString finishedShort =
+        QString("Scan finished: %1 files, %2 folders, %3")
+            .arg(QLocale().toString(m_scanService.getFilesCount()))
+            .arg(QLocale().toString(m_scanService.getFoldersCount()))
+            .arg(formatBytes(result->getSize()));
+    m_scanProgressBar->setRange(0, 1000);
+    m_scanProgressBar->setValue(1000);
+    m_scanProgressBar->setTextVisible(true);
+    m_scanProgressBar->setFormat(finishedShort);
+    m_scanProgressBar->setVisible(true);
+    QTimer::singleShot(5000, this, [this] {
+        if (!m_scanService.isScanning()) {
+            m_scanProgressBar->setVisible(false);
+        }
+    });
 
     // v2.2: land on Home after a scan. The donut, by-type breakdown and
     // treemap live there — the whole point of the redesign is seeing
@@ -1011,6 +1163,62 @@ void MainWindow::performDelete(const QString& path) {
         // is the honest refresh (see QA_REPORT.md, known limitation).
         m_scanStatusLabel->setText("Item deleted — rescan to refresh the tree.");
     }
+}
+
+void MainWindow::onBatchTrashRequested(const QStringList& paths) {
+    performBatchDelete(paths, DeleteAction::MoveToTrash);
+}
+
+void MainWindow::onBatchDeleteRequested(const QStringList& paths) {
+    performBatchDelete(paths, DeleteAction::PermanentDelete);
+}
+
+void MainWindow::performBatchDelete(const QStringList& paths, DeleteAction action) {
+    if (paths.isEmpty()) {
+        return;
+    }
+    // One confirmation for the whole batch (never one dialog per file).
+    // The dialog totals the batch size from the live filesystem; a file
+    // that vanished since the scan simply contributes 0.
+    qint64 totalBytes = 0;
+    for (const QString& path : paths) {
+        totalBytes += QFileInfo(path).size();
+    }
+    const DeleteAction chosen = DeleteDialog::askBatch(this, paths, totalBytes, action);
+    if (chosen == DeleteAction::Cancelled) {
+        return;
+    }
+    // Guarded service only — never QDir::removeRecursively() here. The
+    // P0 guard (root / home / symlink refusal, protected scan root)
+    // applies per file, exactly as for single deletes.
+    int done = 0;
+    int failed = 0;
+    QString firstError;
+    for (const QString& path : paths) {
+        const bool ok = (chosen == DeleteAction::MoveToTrash)
+                            ? m_fileOps.moveToTrash(path)
+                            : m_fileOps.deletePermanently(path);
+        if (ok) {
+            ++done;
+        } else {
+            ++failed;
+            if (firstError.isEmpty()) {
+                firstError = m_fileOps.lastError();
+            }
+        }
+    }
+    const QString summary = (chosen == DeleteAction::MoveToTrash)
+        ? QString("Moved %1 file(s) to Recycle Bin").arg(done)
+        : QString("Deleted %1 file(s) permanently").arg(done);
+    QString message = summary;
+    if (failed > 0) {
+        message += QString(", %1 failed").arg(failed);
+        if (!firstError.isEmpty()) {
+            message += QString(" — %1").arg(firstError);
+        }
+    }
+    statusBar()->showMessage(message, 10000);
+    m_scanStatusLabel->setText(message + " — rescan to refresh the tree.");
 }
 
 void MainWindow::onCleanupTrashRequested(const QStringList& paths) {

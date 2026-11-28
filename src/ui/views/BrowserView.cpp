@@ -263,7 +263,15 @@ void BrowserView::setupUI() {
     m_tableView->setAlternatingRowColors(true);
     m_tableView->setContextMenuPolicy(Qt::CustomContextMenu);
     m_tableView->verticalHeader()->setVisible(false);
-    m_tableView->horizontalHeader()->setStretchLastSection(true);
+    // v2.3: auto-fit — Name stretches with the window, Size / Type /
+    // Modified size to their contents. The old setStretchLastSection
+    // stretched Modified (a date) instead of Name, and fixed widths
+    // left a gap / clipped Name on narrow windows.
+    auto* header = m_tableView->horizontalHeader();
+    header->setSectionResizeMode(FileTableModel::NameColumn, QHeaderView::Stretch);
+    header->setSectionResizeMode(FileTableModel::SizeColumn, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode(FileTableModel::TypeColumn, QHeaderView::ResizeToContents);
+    header->setSectionResizeMode(FileTableModel::ModifiedColumn, QHeaderView::ResizeToContents);
     m_tableView->setColumnWidth(FileTableModel::NameColumn, 260);
     m_tableView->setColumnWidth(FileTableModel::SizeColumn, 100);
     m_tableView->setColumnWidth(FileTableModel::TypeColumn, 110);

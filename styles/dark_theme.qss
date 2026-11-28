@@ -2,12 +2,35 @@
    Palette: cyan #00d4ff / violet #7c3aed on #060a13.
    Notes: no global `* { background: transparent }` (it made widgets
    inherit stray backgrounds); muted body text is #94a3b8, which passes
-   WCAG AA on #060a13, unlike the old #64748b. No emoji anywhere. */
+   WCAG AA on #060a13, unlike the old #64748b. No emoji anywhere.
+   v2.3: the base QWidget rule now also sets a dark background. In v2.2
+   it set only the text colour, so every plain QWidget (Details pane,
+   scroll-area viewports, drives container, drive cards) kept the OS
+   WHITE background with light text. More specific rules below still
+   win for buttons / inputs / tables (same specificity, later in file,
+   or higher via class/ID selectors). QLabel is transparent so labels
+   never paint a solid block over their parent. */
 
 QMainWindow, QWidget {
     color: #e2e8f0;
+    background-color: #060a13;
     font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
     font-size: 13px;
+}
+
+QLabel {
+    background-color: transparent;
+}
+
+/* Scroll areas: the viewport is a plain QWidget child, so without this
+   it showed the OS background at the edges of short content. */
+QScrollArea {
+    background-color: #060a13;
+    border: none;
+}
+
+QScrollArea > QWidget {
+    background-color: #060a13;
 }
 
 QMainWindow {
@@ -18,6 +41,32 @@ QMainWindow {
 QFrame#sidebarFrame, QWidget#sidebarFrame {
     background-color: #0a0f1d;
     border-right: 1px solid #1e293b;
+}
+
+/* v2.3: the sidebar scroll area (whole sidebar scrolls) and the drives
+   container must match the sidebar, not the page background. */
+QWidget#sidebarFrame QScrollArea > QWidget {
+    background-color: #0a0f1d;
+}
+
+QWidget#drivesContainer {
+    background-color: #0a0f1d;
+}
+
+/* v2.3: Details pane (objectName "detailsPane", set in MainWindow) and
+   its scroll content — in v2.2 this was a plain QWidget on the OS white
+   background, i.e. light text on white. */
+QWidget#detailsPane {
+    background-color: #0a0f1d;
+    border-left: 1px solid #1e293b;
+}
+
+QWidget#detailsPane QScrollArea > QWidget {
+    background-color: #0a0f1d;
+}
+
+QWidget#detailsPaneContent {
+    background-color: #0a0f1d;
 }
 
 QLabel#logoLabel {

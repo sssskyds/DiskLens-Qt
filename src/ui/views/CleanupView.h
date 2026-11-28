@@ -60,11 +60,17 @@ signals:
     // items only — "Archive, don't delete" rows are never included.
     void moveToTrashRequested(const QStringList& paths);
     void deletePermanentlyRequested(const QStringList& paths);
+    // v2.3: right-click menu — Open goes to the shell (a folder opens
+    // in Explorer); the rest route to MainWindow::onBrowserItemAction
+    // like the Browser menu.
+    void openFileRequested(const QString& path);
+    void itemActionRequested(const QString& action, const QString& path);
 
 private slots:
     void onItemCheckChanged(QTreeWidgetItem* item, int column);
     void onMoveToTrashClicked();
     void onDeleteClicked();
+    void onCustomContextMenu(const QPoint& pos);
 
 private:
     enum class SafetyGroup { Safe, Review, Archive };

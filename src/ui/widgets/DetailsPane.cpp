@@ -25,6 +25,7 @@ void DetailsPane::setupUI() {
     outerLayout->addWidget(scroll);
 
     auto content = new QWidget(scroll);
+    content->setObjectName("detailsPaneContent"); // v2.3: dark QSS rule
     scroll->setWidget(content);
     auto layout = new QVBoxLayout(content);
     layout->setContentsMargins(12, 12, 12, 12);

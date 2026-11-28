@@ -35,10 +35,17 @@ signals:
     void scanRequested(const QString& path);
     void openToolsRequested();
     void analyseFolderRequested(const QString& path);
+    // v2.3: embedded treemap right-click menu — same actions as the
+    // Browser menu, routed to MainWindow::onBrowserItemAction. Open is
+    // split: a folder navigates, a file opens.
+    void openFileRequested(const QString& path);
+    void navigateRequested(const QString& path);
+    void itemActionRequested(const QString& action, const QString& path);
 
 private slots:
     void onCategoryHovered(const QString& categoryName, qint64 size, double percentage);
     void onTreemapNodeClicked(std::shared_ptr<FileSystemNode> node);
+    void onTreemapContextMenu(const QPoint& pos);
 
 private:
     void setupUI();

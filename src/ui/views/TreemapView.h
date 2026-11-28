@@ -24,12 +24,17 @@ signals:
     void nodeSelected(std::shared_ptr<FileSystemNode> node);
     void navigateRequested(const QString& path);
     void openFileRequested(const QString& path);
+    // v2.3: right-click menu — same actions as the Browser menu, routed
+    // to MainWindow::onBrowserItemAction like the Browser's. Open is
+    // split above: a folder navigates, a file opens.
+    void itemActionRequested(const QString& action, const QString& path);
 
 private slots:
     void onNodeHovered(std::shared_ptr<FileSystemNode> node);
     void onNodeClicked(std::shared_ptr<FileSystemNode> node);
     void onNodeDoubleClicked(std::shared_ptr<FileSystemNode> node);
     void onColorModeChanged(int index);
+    void onCustomContextMenu(const QPoint& pos);
 
 private:
     void setupUI();

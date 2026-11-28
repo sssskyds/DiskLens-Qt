@@ -7,6 +7,7 @@
 #include <QGridLayout>
 #include <QGroupBox>
 #include <QMessageBox>
+#include <QScrollArea>
 
 ToolsView::ToolsView(QWidget* parent) : QWidget(parent) {
     setupUI();
@@ -38,7 +39,21 @@ void ToolsView::clear() {
 }
 
 void ToolsView::setupUI() {
-    QVBoxLayout* main = new QVBoxLayout(this);
+    // v2.3: the page scrolls instead of clipping at short heights —
+    // same QScrollArea pattern as HomeView. The summary label keeps
+    // its stretch, so Run All output still grows into spare space, and
+    // the scroll only engages when the content is taller than the page.
+    auto outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    auto scroll = new QScrollArea(this);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    outer->addWidget(scroll);
+    auto content = new QWidget(scroll);
+    scroll->setWidget(content);
+    QVBoxLayout* main = new QVBoxLayout(content);
     main->setContentsMargins(16, 16, 16, 16);
 
     QLabel* title = new QLabel("Tools");
