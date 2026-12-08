@@ -1,0 +1,53 @@
+name: Build DiskLens Pro (Windows Qt6 C++20)
+
+on:
+  push:
+    paths:
+      - 'qt-native/**'
+  pull_request:
+    paths:
+      - 'qt-native/**'
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: qt-native
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 6.8.3 (MinGW 64-bit)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: 'win64_mingw'
+          tools: 'tools_mingw'
+
+      - name: Configure CMake
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G "Ninja" `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DDISKLENS_BUILD_TESTS=ON `
+            -DDISKLENS_BUILD_GUI=ON
+
+      - name: Build & Test
+        shell: pwsh
+        run: |
+          cmake --build build --parallel
+          ctest --test-dir build --output-on-failure
+
+      - name: Deploy Portable Windows Package
+        shell: pwsh
+        run: |
+          mkdir dist
+          Copy-Item build/DiskLensPro.exe dist/
+          windeployqt.exe --release --no-translations dist/DiskLensPro.exe
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DiskLensPro-Windows-x64
+          path: qt-native/dist/
